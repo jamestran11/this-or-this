@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Next.js / build output
+.next/
+out/
+build/
+dist/
+
+# Expo
+.expo/
+web-build/
+
+# Environment variables and secrets: NEVER commit
+.env
+.env*.local
+
+# Logs
+npm-debug.log*
+*.log
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# Vercel
+.vercel
