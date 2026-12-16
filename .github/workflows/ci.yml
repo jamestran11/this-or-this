@@ -30,6 +30,11 @@ jobs:
     name: End-to-end (Playwright)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # Public by design (shipped to every browser); access is controlled by Row Level Security.
+      NEXT_PUBLIC_SUPABASE_URL: https://qvtjxnnoaolnyhlzfdso.supabase.co
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_10NqE3Kzp9z7lD2YIxV01A_mLOmH7jO
+      E2E_EXPECT_SUPABASE: "1"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

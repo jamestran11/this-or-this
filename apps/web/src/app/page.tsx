@@ -7,7 +7,7 @@ export default function Home() {
     <main className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center gap-6 p-8 text-center">
       <h1 className="text-4xl font-bold tracking-tight">ThisOrThis</h1>
       <p className="text-lg text-zinc-600 dark:text-zinc-400">
-        Two images. Pick the one you like more.
+        Quick polls. Pick the one you like more.
       </p>
       <Suspense
         fallback={
