@@ -107,7 +107,7 @@ isOneToOne: false
 { Args: { "p_category"?: string,"p_options": Json,"p_tags"?: (string)[],"p_title"?: string }; Returns: string
                            },
 "next_poll":
-{ Args: Record<PropertyKey, never>; Returns: string
+{ Args: { "p_skip"?: (string)[] }; Returns: string
                            }
           }
           Enums: {

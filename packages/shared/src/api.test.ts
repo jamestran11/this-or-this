@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { createPoll, getPoll, uploadPollImage, type Client } from "./api";
+import {
+  castVote,
+  createPoll,
+  getMyVote,
+  getNextPollId,
+  getPoll,
+  MAX_SKIPPED_POLLS,
+  rememberSkip,
+  uploadPollImage,
+  type Client,
+} from "./api";
 import { MAX_IMAGE_BYTES } from "./images";
 
 const USER = "6f1c2d3e-4b5a-4c7d-8e9f-0a1b2c3d4e5f";
@@ -12,22 +22,26 @@ function fakeClient(overrides: {
   upload?: (...args: unknown[]) => unknown;
   createSignedUrls?: (...args: unknown[]) => unknown;
   pollRow?: unknown;
+  insert?: (...args: unknown[]) => unknown;
+  maybeSingle?: () => unknown;
 }) {
   const upload = vi.fn(overrides.upload ?? (async () => ({ data: {}, error: null })));
   const rpc = vi.fn(overrides.rpc ?? (async () => ({ data: "poll-id", error: null })));
   const createSignedUrls = vi.fn(overrides.createSignedUrls ?? (async () => ({ data: [], error: null })));
+  const insert = vi.fn(overrides.insert ?? (async () => ({ data: null, error: null })));
   const query = {
     select: () => query,
     eq: () => query,
     order: () => query,
-    maybeSingle: async () => ({ data: overrides.pollRow ?? null, error: null }),
+    insert,
+    maybeSingle: overrides.maybeSingle ?? (async () => ({ data: overrides.pollRow ?? null, error: null })),
   };
   const client = {
     rpc,
     from: () => query,
     storage: { from: () => ({ upload, createSignedUrls }) },
   } as unknown as Client;
-  return { client, upload, rpc, createSignedUrls };
+  return { client, upload, rpc, createSignedUrls, insert };
 }
 
 describe("uploadPollImage", () => {
@@ -142,5 +156,71 @@ describe("getPoll", () => {
     const result = await getPoll(client, "p1");
     expect(createSignedUrls).toHaveBeenCalledWith([IMG, other], 3600);
     expect(result.ok && result.value?.options.map((o) => o.imageUrl)).toEqual(["https://example.test/a", null, null]);
+  });
+});
+
+describe("rememberSkip", () => {
+  it("keeps the most recent skips without repeats", () => {
+    expect(rememberSkip(["a", "b"], "a")).toEqual(["b", "a"]);
+    const many = Array.from({ length: MAX_SKIPPED_POLLS }, (_, i) => `p${i}`);
+    const next = rememberSkip(many, "new");
+    expect(next).toHaveLength(MAX_SKIPPED_POLLS);
+    expect(next[0]).toBe("p1");
+    expect(next.at(-1)).toBe("new");
+  });
+});
+
+describe("getNextPollId", () => {
+  it("passes the skip list to next_poll()", async () => {
+    const { client, rpc } = fakeClient({ rpc: async () => ({ data: "p2", error: null }) });
+    expect(await getNextPollId(client, ["p1"])).toEqual({ ok: true, value: "p2" });
+    expect(rpc).toHaveBeenCalledWith("next_poll", { p_skip: ["p1"] });
+  });
+
+  it("brings skipped polls back once nothing else is left", async () => {
+    const answers = [null, "p1"];
+    const { client, rpc } = fakeClient({ rpc: async () => ({ data: answers.shift(), error: null }) });
+    expect(await getNextPollId(client, ["p1"])).toEqual({ ok: true, value: "p1" });
+    expect(rpc).toHaveBeenLastCalledWith("next_poll", { p_skip: [] });
+  });
+
+  it("returns null when there's truly nothing left", async () => {
+    const { client, rpc } = fakeClient({ rpc: async () => ({ data: null, error: null }) });
+    expect(await getNextPollId(client)).toEqual({ ok: true, value: null });
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("castVote", () => {
+  it("records the vote", async () => {
+    const { client, insert } = fakeClient({});
+    expect(await castVote(client, "p1", "o1")).toEqual({ ok: true, value: { alreadyVoted: false } });
+    expect(insert).toHaveBeenCalledWith({ poll_id: "p1", option_id: "o1" });
+  });
+
+  it("treats a second vote as already voted, not as an error", async () => {
+    const { client } = fakeClient({ insert: async () => ({ error: { code: "23505", message: "duplicate key" } }) });
+    expect(await castVote(client, "p1", "o1")).toEqual({ ok: true, value: { alreadyVoted: true } });
+  });
+
+  it("explains refusals", async () => {
+    const own = fakeClient({ insert: async () => ({ error: { code: "42501", message: "new row violates row-level security policy" } }) });
+    expect(await castVote(own.client, "p1", "o1")).toEqual({ ok: false, error: "You can't vote on this poll." });
+    const wrong = fakeClient({ insert: async () => ({ error: { code: "23503", message: "fk" } }) });
+    expect(await castVote(wrong.client, "p1", "o9")).toEqual({ ok: false, error: "That option isn't part of this poll." });
+  });
+});
+
+describe("getMyVote", () => {
+  it("returns the option voted for, or null", async () => {
+    const voted = fakeClient({ maybeSingle: async () => ({ data: { option_id: "o2" }, error: null }) });
+    expect(await getMyVote(voted.client, "p1")).toEqual({ ok: true, value: "o2" });
+    const notVoted = fakeClient({ maybeSingle: async () => ({ data: null, error: null }) });
+    expect(await getMyVote(notVoted.client, "p1")).toEqual({ ok: true, value: null });
+  });
+
+  it("returns null for visitors without a session", async () => {
+    const { client } = fakeClient({ maybeSingle: async () => ({ data: null, error: { code: "42501", message: "permission denied" } }) });
+    expect(await getMyVote(client, "p1")).toEqual({ ok: true, value: null });
   });
 });

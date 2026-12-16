@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { withRollback, type Db, type TestUser } from "./db";
 
@@ -158,17 +159,23 @@ describe("account deletion", () => {
 });
 
 describe("next_poll()", () => {
-  async function nextPoll(db: Db, user: TestUser): Promise<string | null> {
-    await db.as(user);
-    const res = await db.query<{ id: string | null }>("select public.next_poll() as id");
+  /** next_poll() as `user` (or as a signed-out visitor when null), skipping `skip`. */
+  async function nextPoll(db: Db, user: TestUser | null, skip: string[] = []): Promise<string | null> {
+    if (user) await db.as(user);
+    else await db.asVisitor();
+    const res = await db.query<{ id: string | null }>("select public.next_poll($1::uuid[]) as id", [skip]);
     return res.rows[0]!.id;
+  }
+
+  /** Hides every real poll for the rest of this (rolled-back) test, so only test polls count. */
+  async function hideRealPolls(db: Db) {
+    await db.asAdmin();
+    await db.query("update public.polls set status = 'hidden' where status = 'active'");
   }
 
   it("serves only active polls you haven't voted on and didn't create, then runs out", () =>
     withRollback(async (db) => {
-      // Hide any real polls for the duration of this (rolled-back) test.
-      await db.asAdmin();
-      await db.query("update public.polls set status = 'hidden' where status = 'active'");
+      await hideRealPolls(db);
 
       const alice = await db.createUser();
       const bob = await db.createUser();
@@ -197,10 +204,45 @@ describe("next_poll()", () => {
       expect(await nextPoll(db, voter)).toBeNull();
     }));
 
-  it("visitors who aren't signed in can't call it", () =>
+  it("visitors who aren't signed in get active polls only", () =>
     withRollback(async (db) => {
+      await hideRealPolls(db);
+      const alice = await db.createUser();
+      const active = await db.createPoll(alice, [{ label: "A" }, { label: "B" }]);
+      const hidden = await db.createPoll(alice, [{ label: "C" }, { label: "D" }]);
+      await db.asAdmin();
+      await db.query("update public.polls set status = 'removed' where id = $1", [hidden]);
+
+      for (let i = 0; i < 5; i++) expect(await nextPoll(db, null)).toBe(active);
+      expect(await nextPoll(db, null, [active])).toBeNull();
+    }));
+
+  it("never serves skipped polls", () =>
+    withRollback(async (db) => {
+      await hideRealPolls(db);
+      const alice = await db.createUser();
+      const voter = await db.createUser({ anonymous: true });
+      const p1 = await db.createPoll(alice, [{ label: "A" }, { label: "B" }]);
+      const p2 = await db.createPoll(alice, [{ label: "C" }, { label: "D" }]);
+
+      for (let i = 0; i < 5; i++) expect(await nextPoll(db, voter, [p1])).toBe(p2);
+      expect(await nextPoll(db, voter, [p1, p2])).toBeNull();
+    }));
+
+  it("refuses an oversized skip list", () =>
+    withRollback(async (db) => {
+      const voter = await db.createUser({ anonymous: true });
+      await db.as(voter);
+      const skip = Array.from({ length: 101 }, () => randomUUID());
+      const err = await db.expectError("select public.next_poll($1::uuid[])", [skip]);
+      expect(err.message).toMatch(/Too many polls to skip/);
+    }));
+
+  it("signed-out visitors still can't see anyone's votes through it", () =>
+    withRollback(async (db) => {
+      // Sanity check: the visitor branch works without any access to the votes table.
       await db.asVisitor();
-      const err = await db.expectError("select public.next_poll()");
-      expect(err.code).toBe("42501");
+      await db.expectError("select 1 from public.votes limit 1");
+      await nextPoll(db, null); // doesn't throw
     }));
 });

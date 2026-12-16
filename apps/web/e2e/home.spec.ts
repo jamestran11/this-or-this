@@ -1,23 +1,29 @@
 import { expect, test } from "@playwright/test";
 
-test("home page renders and reports backend status", async ({ page }, testInfo) => {
+// Voting itself isn't automated here: each run would create real guest accounts and votes in
+// the live database. The voting rules are covered by packages/db-tests; voting is tested by hand.
+
+test("home page shows a poll to vote on, or says there are none", async ({ page }, testInfo) => {
   await page.goto("/");
-
   await expect(page).toHaveTitle("ThisOrThis");
-  await expect(page.getByRole("heading", { name: "ThisOrThis" })).toBeVisible();
 
-  // The status check finishes one way or the other (never stuck loading).
-  // The loading placeholder has its own test id: while the page streams in, the placeholder
-  // and the final status can briefly both be in the DOM.
-  const status = page.getByTestId("supabase-status");
-  await expect(status).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByTestId("supabase-status-loading")).toHaveCount(0);
-  await expect(status).toHaveAttribute("data-state", /^(ok|error)$/);
+  // Loading finishes one way or the other (never stuck).
+  const voter = page.getByTestId("poll-voter");
+  const empty = page.getByTestId("no-polls");
+  await expect(voter.or(empty)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("poll-loading")).toHaveCount(0);
 
-  // With real credentials (local runs), the app must actually reach Supabase.
-  if (process.env.E2E_EXPECT_SUPABASE === "1") {
-    await expect(status).toHaveAttribute("data-state", "ok");
+  if (await voter.isVisible()) {
+    const options = page.getByTestId("vote-option");
+    expect(await options.count()).toBeGreaterThanOrEqual(2);
+    await expect(options.first()).toHaveAccessibleName(/^Vote for /);
+    await expect(page.getByRole("button", { name: "Skip" })).toBeVisible();
+  } else {
+    await expect(empty.getByRole("link", { name: "New poll" })).toBeVisible();
   }
+
+  // Looking doesn't create a guest account: visitors only get one when they vote.
+  await expect(page.getByTestId("account-menu")).toHaveAttribute("data-viewer", "none");
 
   await page.screenshot({ path: testInfo.outputPath("home.png"), fullPage: true });
 });

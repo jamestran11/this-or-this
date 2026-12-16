@@ -139,6 +139,74 @@ function createPollErrorMessage(error: { code?: string; message: string }): stri
   return "Couldn't create the poll. Please try again.";
 }
 
+// ---------------------------------------------------------------------------------------------
+// Voting
+// ---------------------------------------------------------------------------------------------
+
+/** How many skipped polls an app should remember (the database accepts up to 100). */
+export const MAX_SKIPPED_POLLS = 50;
+
+/** Adds a skipped poll to the list, keeping the most recent MAX_SKIPPED_POLLS without repeats. */
+export function rememberSkip(skipped: readonly string[], pollId: string): string[] {
+  return [...skipped.filter((id) => id !== pollId), pollId].slice(-MAX_SKIPPED_POLLS);
+}
+
+/**
+ * The id of a random active poll the user hasn't voted on and didn't create, avoiding `skip`.
+ * Once everything left has been skipped, skipped polls come back. null means nothing is left.
+ * Works with or without a session.
+ */
+export async function getNextPollId(client: Client, skip: readonly string[] = []): Promise<Result<string | null>> {
+  const recent = skip.slice(-MAX_SKIPPED_POLLS);
+  const first = await client.rpc("next_poll", { p_skip: recent });
+  if (first.error) return fail("Couldn't load the next poll. Please try again.");
+  if (first.data || recent.length === 0) return ok(first.data ?? null);
+
+  const again = await client.rpc("next_poll", { p_skip: [] });
+  if (again.error) return fail("Couldn't load the next poll. Please try again.");
+  return ok(again.data ?? null);
+}
+
+/**
+ * Records the user's vote. Needs a session (apps create a guest session first if there's none).
+ * Voting twice on the same poll isn't an error: votes are final, so the result says
+ * `alreadyVoted` and the earlier vote stands.
+ */
+export async function castVote(
+  client: Client,
+  pollId: string,
+  optionId: string,
+): Promise<Result<{ alreadyVoted: boolean }>> {
+  const { error } = await client.from("votes").insert({ poll_id: pollId, option_id: optionId });
+  if (!error) return ok({ alreadyVoted: false });
+  if (error.code === "23505") return ok({ alreadyVoted: true }); // one vote per user per poll
+  if (error.code === "42501") return fail("You can't vote on this poll.");
+  if (error.code === "23503") return fail("That option isn't part of this poll.");
+  return fail("Your vote didn't go through. Check your connection and try again.");
+}
+
+/** Which option the user voted for in this poll, or null. Without a session there are no votes. */
+export async function getMyVote(client: Client, pollId: string): Promise<Result<string | null>> {
+  const { data, error } = await client.from("votes").select("option_id").eq("poll_id", pollId).maybeSingle();
+  if (error) {
+    if (error.code === "42501") return ok(null); // not signed in: the votes table isn't readable
+    return fail("Couldn't load your vote. Please try again.");
+  }
+  return ok(data?.option_id ?? null);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reading polls
+// ---------------------------------------------------------------------------------------------
+
+/** The next poll to show, with options and image links (see getNextPollId), or null. */
+export async function getNextPoll(client: Client, skip: readonly string[] = []): Promise<Result<PollView | null>> {
+  const next = await getNextPollId(client, skip);
+  if (!next.ok) return next;
+  if (next.value === null) return ok(null);
+  return getPoll(client, next.value);
+}
+
 export interface PollOptionView {
   id: string;
   position: number;

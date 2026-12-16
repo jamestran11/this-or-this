@@ -51,7 +51,7 @@ Claude must verify its own work before calling something done:
 
 ## First milestone (web app)
 
-**Status (2026-12-15):** steps 1-3 done and verified (user tested email-code sign-up, sign-in and sign-out). Step 4 built, tested and pushed (`*_poll_images.sql`, `/polls/new`, `/polls/[id]`); **waiting for the user's hand test** (sign in, New poll, add a photo, post). Then step 5: write its plan for the user to review before coding.
+**Status (2026-12-15):** steps 1-3 done and verified (user tested email-code sign-up, sign-in and sign-out). Step 4 done and verified (user posted polls with photos). Step 5 built, tested and pushed (`*_voting.sql`; home page `/` is the voting screen with Skip; poll pages vote too); **waiting for the user's hand test** (vote signed out, as a guest, and signed in). Then step 6: write its plan for the user to review before coding.
 
 1. Monorepo scaffold, Next.js app, Supabase client wiring, CI
 2. Data model + RLS (`supabase/migrations/*_init_polls.sql`): profiles, polls, poll_options (2-4, text and/or image), votes (one per user per poll, final). Counts maintained by triggers. Polls are created only via `create_poll()`; `next_poll()` picks a random unvoted poll.
@@ -67,7 +67,9 @@ Claude must verify its own work before calling something done:
 **Decision: sign-in is by emailed one-time code** (no passwords, no OAuth for now). `/sign-in` handles both:
 - Not signed in: `signInWithOtp` (creates the account if new), then `verifyOtp` type `email`.
 - Guest (anonymous): `updateUser({ email })` keeps the same user id, so their votes carry over; then `verifyOtp` type `email_change`. If the email already has an account, fall back to normal sign-in and warn that guest votes don't move.
-- Guests never see "Sign out" (it would orphan their votes). Anonymous sessions are created lazily when someone first votes (step 5), not on every page view, so crawlers don't create users.
+- Guests never see "Sign out" (it would orphan their votes). Anonymous sessions are created lazily when someone first votes, not on every page view, so crawlers don't create users.
+- **Anonymous sign-in happens on the client (browser / phone), never on the server.** Supabase rate-limits anonymous sign-ins per IP; from a hosted server every visitor would share one IP and the whole site would be capped at 30 new voters/hour.
+- `next_poll(p_skip)` works without a session (visitors see polls before they have an account). Apps keep the last 50 skipped poll ids client-side (`rememberSkip`); once everything left was skipped, skipped polls come back.
 - Codes are 8 digits (`OTP_LENGTH`, must match `auth.email.otp_length`). Email templates (`supabase/templates/code.html`) show `{{ .Token }}`, not links.
 - Email is sent through **Resend** (custom SMTP, configured by the user in the Supabase dashboard; the API key never goes through Claude or the repo). The SMTP settings are deliberately NOT declared in `config.jsonc`, so `config push` leaves them alone. Sender is `onboarding@resend.dev`, which only delivers to the Resend account owner's email until the user verifies their own domain in Resend (needed before launch). Limit: 30 emails/hour. (Free-tier Supabase refuses custom email templates without custom SMTP.)
 - Auth settings live in `supabase/config.jsonc` and must mirror the hosted project. Before `supabase config push`, run `supabase config diff` and make sure only the intended changes appear, then ask the user. Never push the generated defaults blindly (they would, for example, disable anonymous sign-ins).
@@ -76,6 +78,8 @@ Claude must verify its own work before calling something done:
 
 - Expo iOS app reusing `packages/shared`
 - Content moderation, reporting, blocking users
+- A separate test Supabase project, so e2e tests can vote and post without touching live data (free plan allows 2 projects)
+- "Delete my poll" button (the database already allows creators to delete)
 - Scheduled cleanup of unused images (picked but never posted, from deleted polls, from deleted accounts)
 - Storage trusts the file type the client reports (it doesn't inspect file contents); acceptable for now since only full accounts upload and images are only shown as images
 - Possible AI features: auto-tagging images, flagging inappropriate uploads, suggesting matchups
