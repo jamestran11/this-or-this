@@ -51,7 +51,7 @@ Claude must verify its own work before calling something done:
 
 ## First milestone (web app)
 
-**Status (2026-12-15):** steps 1-3 done and verified (user tested email-code sign-up, sign-in and sign-out). Step 4 done and verified (user posted polls with photos). Step 5 done (`*_voting.sql`; home page `/` is the voting screen with Skip; poll pages vote too). Step 6 built, tested and pushed (`*_results.sql`, results after voting, `/polls/mine`); **waiting for the user's hand test**. That completes the first milestone; next: agree with the user on the next milestone (hosting on Vercel, moderation, iOS app...).
+**Status (2026-12-15):** steps 1-3 done and verified (user tested email-code sign-up, sign-in and sign-out). Step 4 done and verified (user posted polls with photos). Step 5 done (`*_voting.sql`; home page `/` is the voting screen with Skip; poll pages vote too). Step 6 built, tested and pushed (`*_results.sql`, results after voting, `/polls/mine`); **waiting for the user's hand test** (vote, reopen the poll, check My polls). That completes the first milestone; see "Next milestones" below.
 
 1. Monorepo scaffold, Next.js app, Supabase client wiring, CI
 2. Data model + RLS (`supabase/migrations/*_init_polls.sql`): profiles, polls, poll_options (2-4, text and/or image), votes (one per user per poll, final). Counts maintained by triggers. Polls are created only via `create_poll()`; `next_poll()` picks a random unvoted poll.
@@ -76,10 +76,17 @@ Claude must verify its own work before calling something done:
 - Email is sent through **Resend** (custom SMTP, configured by the user in the Supabase dashboard; the API key never goes through Claude or the repo). The SMTP settings are deliberately NOT declared in `config.jsonc`, so `config push` leaves them alone. Sender is `onboarding@resend.dev`, which only delivers to the Resend account owner's email until the user verifies their own domain in Resend (needed before launch). Limit: 30 emails/hour. (Free-tier Supabase refuses custom email templates without custom SMTP.)
 - Auth settings live in `supabase/config.jsonc` and must mirror the hosted project. Before `supabase config push`, run `supabase config diff` and make sure only the intended changes appear, then ask the user. Never push the generated defaults blindly (they would, for example, disable anonymous sign-ins).
 
+## Next milestones (tentative order, agreed 2026-12-15)
+
+Each starts with a plan for the user to review before coding.
+
+1. **UX design.** Start with a review of the current app (no code changes): drive it at phone and desktop sizes, screenshot the flows (first visit, voting, sign-up, posting, results), and report a ranked list of problems. The user picks; mock up the top items for the user to try before building. Already noticed: no explanation for first-time visitors; "Which one?" default titles; voting lacks feedback/momentum; no nudge for guests to create an account; no share button; crowded header on phones; plain New poll form with no preview.
+2. **Moderation:** reporting, hiding content, blocking users (required by App Store review for user-uploaded content). The `poll_status` enum (`hidden`, `removed`) is already in place.
+3. **Putting it online:** Vercel hosting; verify the user's own email domain in Resend so sign-in codes reach everyone.
+4. **iOS app:** Expo, reusing `packages/shared`.
+
 ## Later
 
-- Expo iOS app reusing `packages/shared`
-- Content moderation, reporting, blocking users
 - A separate test Supabase project, so e2e tests can vote and post without touching live data (free plan allows 2 projects)
 - "Delete my poll" button (the database already allows creators to delete)
 - Scheduled cleanup of unused images (picked but never posted, from deleted polls, from deleted accounts)
