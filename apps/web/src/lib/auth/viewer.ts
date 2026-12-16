@@ -1,4 +1,5 @@
 import "server-only";
+import { io } from "next/cache";
 import { readSupabaseEnv } from "@/lib/env";
 import { createClient } from "@/lib/supabase/server";
 
@@ -16,6 +17,9 @@ export async function getViewer(): Promise<Viewer> {
   if (!readSupabaseEnv().ok) return { kind: "none" };
 
   const supabase = await createClient();
+  // getClaims() reads the current time (to check the session hasn't expired). io() tells
+  // Next.js that this must run per request, not be captured in a prerendered page.
+  await io();
   const { data, error } = await supabase.auth.getClaims();
   const claims = data?.claims;
   if (error || !claims?.sub) return { kind: "none" };

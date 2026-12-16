@@ -80,7 +80,8 @@ Everything lives in `C:\Users\james\ThisOrThis\`. Deleting that folder must retu
 
 ```
 ThisOrThis\
-├─ activate.ps1       run in each new terminal:  . C:\Users\james\ThisOrThis\activate.ps1
+├─ ThisOrThis Terminal.cmd   double-click: PowerShell window with tools loaded (script policy bypassed for that window only)
+├─ activate.ps1       loads the tools; Windows blocks .ps1 by default, so use the launcher above (never change the system execution policy)
 ├─ tools\node\        portable Node.js LTS
 ├─ tools\git\         PortableGit
 ├─ tools\npm-global\  "global" npm installs land here
