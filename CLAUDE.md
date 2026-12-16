@@ -49,6 +49,8 @@ Claude must verify its own work before calling something done:
 
 ## First milestone (web app)
 
+**Status (2026-12-15):** steps 1-3 done and verified (user tested email-code sign-up, sign-in and sign-out). **Next: step 4.** Write the step 4 plan for the user to review before coding.
+
 1. Monorepo scaffold, Next.js app, Supabase client wiring, CI
 2. Data model + RLS (`supabase/migrations/*_init_polls.sql`): profiles, polls, poll_options (2-4, text and/or image), votes (one per user per poll, final). Counts maintained by triggers. Polls are created only via `create_poll()`; `next_poll()` picks a random unvoted poll.
 3. Auth with Supabase
