@@ -1,6 +1,7 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import type { Database } from "@this-or-this/shared";
 import { requireSupabaseEnv } from "@/lib/env";
 
 /**
@@ -11,7 +12,7 @@ export async function createClient() {
   const { url, publishableKey } = requireSupabaseEnv();
   const cookieStore = await cookies();
 
-  return createServerClient(url, publishableKey, {
+  return createServerClient<Database>(url, publishableKey, {
     cookies: {
       getAll() {
         return cookieStore.getAll();

@@ -23,7 +23,9 @@ Not used, on purpose: Prisma, tRPC, a custom API server. Supabase plus Next.js s
 
 1. **Business rules live in the database.** One vote per user per poll, who can create/delete what, upload limits, and later blocking/reporting are enforced with Postgres constraints, Row Level Security (RLS) policies, and Postgres functions where needed. Every table has RLS enabled. The web and iOS apps are thin clients that cannot bypass these rules.
 2. **Schema changes are migration files** in `supabase/migrations/`, applied with the Supabase CLI via the `supabase` wrapper in `activate.ps1` (no global install, no Docker). Never edit the schema by hand in the dashboard without capturing it as a migration.
-3. **Types are generated from the database** (`supabase gen types`) into `packages/shared`. Don't hand-write table types.
+3. **Types are generated from the database** into `packages/shared/src/database.types.ts`. Don't hand-write table types. After each migration is pushed: `supabase gen types typescript --linked --schema public` (keep the 2-line header). Supabase clients are typed with `<Database>`.
+   - Migration workflow: `supabase migration new <name>`, write SQL plus tests in `packages/db-tests`, run `test-db` (applies the unpushed migration inside a rolled-back transaction), `supabase db push --remote --dry-run`, then **ask the user** before `supabase db push --remote --yes`, then regenerate types and run `test-db` again.
+   - `supabase issues --remote` runs Supabase's security advisor. Known, intentional warnings: "anonymous access policies" on polls/profiles/votes (anonymous users are real signed-in users here and these policies are scoped to their own rows), and "SECURITY DEFINER function executable" for `create_poll` (it's the only way to create polls and does its own auth checks).
 4. **Monorepo with npm workspaces:**
    ```
    apps/web          Next.js app
