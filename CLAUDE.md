@@ -65,7 +65,7 @@ Claude must verify its own work before calling something done:
 - Guest (anonymous): `updateUser({ email })` keeps the same user id, so their votes carry over; then `verifyOtp` type `email_change`. If the email already has an account, fall back to normal sign-in and warn that guest votes don't move.
 - Guests never see "Sign out" (it would orphan their votes). Anonymous sessions are created lazily when someone first votes (step 5), not on every page view, so crawlers don't create users.
 - Codes are 8 digits (`OTP_LENGTH`, must match `auth.email.otp_length`). Email templates (`supabase/templates/code.html`) show `{{ .Token }}`, not links.
-- Supabase's built-in email sender only delivers to project team members, ~2 emails/hour. Real users need custom SMTP (e.g. Resend) set up by the user.
+- Email is sent through **Resend** (custom SMTP, configured by the user in the Supabase dashboard; the API key never goes through Claude or the repo). The SMTP settings are deliberately NOT declared in `config.jsonc`, so `config push` leaves them alone. Sender is `onboarding@resend.dev`, which only delivers to the Resend account owner's email until the user verifies their own domain in Resend (needed before launch). Limit: 30 emails/hour. (Free-tier Supabase refuses custom email templates without custom SMTP.)
 - Auth settings live in `supabase/config.jsonc` and must mirror the hosted project. Before `supabase config push`, run `supabase config diff` and make sure only the intended changes appear, then ask the user. Never push the generated defaults blindly (they would, for example, disable anonymous sign-ins).
 
 ## Later
