@@ -8,9 +8,8 @@ import pg from "pg";
  * Test harness for database rules.
  *
  * Every test runs inside ONE transaction that is always rolled back, so tests never leave data
- * behind in the hosted database. If the schema hasn't been applied to the database yet, the
- * migrations are applied inside that same transaction (and rolled back too). That lets us prove
- * the rules work before pushing anything.
+ * behind in the hosted database. Migrations that haven't been pushed yet are applied inside that
+ * same transaction (and rolled back too). That lets us prove new rules work before pushing them.
  *
  * Acting as a user works the same way Supabase does it for real API requests: switch to the
  * `authenticated` (or `anon`) role and set the JWT claims that auth.uid() / auth.jwt() read.
@@ -38,6 +37,9 @@ function connectionConfig(): pg.ClientConfig {
     ssl: { rejectUnauthorized: false },
   };
 }
+
+const UPLOAD_SQL = `insert into storage.objects (bucket_id, name, owner, owner_id, metadata)
+  values ('poll-images', $1, $2::uuid, $2, '{"mimetype": "image/webp", "size": 1000}')`;
 
 export interface TestUser {
   id: string;
@@ -138,6 +140,42 @@ export class Db {
     return res.rows[0]!.id;
   }
 
+  /**
+   * Uploads an image as `user` the way the Storage API does: it inserts the file's row into
+   * storage.objects as that user (so the storage policies apply) with owner_id set from the JWT.
+   * Throws if a policy refuses. Returns the file's path.
+   */
+  async uploadImage(user: TestUser, name = `${user.id}/${randomUUID()}.webp`): Promise<string> {
+    await this.as(user);
+    await this.query(UPLOAD_SQL, [name, user.id]);
+    return name;
+  }
+
+  /** Like uploadImage, but expects the upload to be refused. The transaction stays usable. */
+  async expectUploadRefused(user: TestUser, name = `${user.id}/${randomUUID()}.webp`): Promise<DbError> {
+    await this.as(user);
+    return this.expectError(UPLOAD_SQL, [name, user.id]);
+  }
+
+  /**
+   * Deletes an image as `user` the way the Storage API does (Supabase blocks direct SQL deletes
+   * unless storage.allow_delete_query is set, which the Storage API does). Returns rows deleted:
+   * 0 means the delete policy refused.
+   */
+  async deleteImage(user: TestUser, name: string): Promise<number> {
+    await this.as(user);
+    await this.client.query("select set_config('storage.allow_delete_query', 'true', true)");
+    try {
+      const res = await this.query(
+        "delete from storage.objects where bucket_id = 'poll-images' and name = $1",
+        [name],
+      );
+      return res.rowCount ?? 0;
+    } finally {
+      await this.client.query("select set_config('storage.allow_delete_query', 'false', true)");
+    }
+  }
+
   /** Option ids of a poll, in position order (read as admin). */
   async optionIds(pollId: string): Promise<string[]> {
     await this.asAdmin();
@@ -163,16 +201,27 @@ export class Db {
   }
 }
 
-async function applyMigrationsIfMissing(client: pg.Client) {
-  const res = await client.query<{ exists: boolean }>(
-    "select to_regclass('public.polls') is not null as exists",
+/**
+ * Applies every migration file the database hasn't recorded yet (the Supabase CLI records pushed
+ * migrations in supabase_migrations.schema_migrations). Runs inside the test's transaction, so
+ * it's rolled back afterwards.
+ */
+async function applyMissingMigrations(client: pg.Client) {
+  const table = await client.query<{ exists: boolean }>(
+    "select to_regclass('supabase_migrations.schema_migrations') is not null as exists",
   );
-  if (res.rows[0]!.exists) return;
+  const applied = new Set<string>();
+  if (table.rows[0]!.exists) {
+    const res = await client.query<{ version: string }>("select version from supabase_migrations.schema_migrations");
+    for (const row of res.rows) applied.add(row.version);
+  }
 
   const files = readdirSync(MIGRATIONS_DIR)
     .filter((f) => f.endsWith(".sql"))
     .sort();
   for (const file of files) {
+    const version = file.split("_")[0]!;
+    if (applied.has(version)) continue;
     await client.query(readFileSync(join(MIGRATIONS_DIR, file), "utf8"));
   }
 }
@@ -183,7 +232,7 @@ export async function withRollback(fn: (db: Db) => Promise<void>) {
   await client.connect();
   try {
     await client.query("begin");
-    await applyMigrationsIfMissing(client);
+    await applyMissingMigrations(client);
     await fn(new Db(client));
   } finally {
     await client.query("rollback").catch(() => {});

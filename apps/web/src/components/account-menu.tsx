@@ -10,6 +10,9 @@ export async function AccountMenu() {
   if (viewer.kind === "member") {
     return (
       <div className="flex items-center gap-3 text-sm" data-testid="account-menu" data-viewer="member">
+        <Link href="/polls/new" className={buttonVariants({ size: "sm" })}>
+          New poll
+        </Link>
         <span className="max-w-48 truncate text-muted-foreground" title={viewer.email ?? undefined}>
           {viewer.email ?? "Signed in"}
         </span>

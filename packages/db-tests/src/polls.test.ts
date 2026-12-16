@@ -24,10 +24,12 @@ describe("creating polls", () => {
   it("supports up to 4 options, mixing text and images", () =>
     withRollback(async (db) => {
       const alice = await db.createUser();
+      const blue = await db.uploadImage(alice);
+      const green = await db.uploadImage(alice);
       const pollId = await db.createPoll(alice, [
         { label: "Red" },
-        { image_path: `${alice.id}/blue.webp` },
-        { label: "Green", image_path: `${alice.id}/green.webp` },
+        { image_path: blue },
+        { label: "Green", image_path: green },
         { label: "Yellow" },
       ]);
       expect(await db.optionIds(pollId)).toHaveLength(4);
@@ -58,15 +60,47 @@ describe("creating polls", () => {
       expect(err.message).toMatch(/must be different/);
     }));
 
-  it("rejects images from someone else's folder", () =>
+  it("rejects images someone else uploaded", () =>
     withRollback(async (db) => {
       const alice = await db.createUser();
       const bob = await db.createUser();
+      const bobsImage = await db.uploadImage(bob);
       await db.as(alice);
       const err = await db.expectError("select public.create_poll($1::jsonb)", [
-        JSON.stringify([{ image_path: `${bob.id}/a.webp` }, { label: "B" }]),
+        JSON.stringify([{ image_path: bobsImage }, { label: "B" }]),
       ]);
       expect(err.code).toBe("42501");
+    }));
+
+  it("rejects image paths that were never uploaded, even in your own folder", () =>
+    withRollback(async (db) => {
+      const alice = await db.createUser();
+      await db.as(alice);
+      const err = await db.expectError("select public.create_poll($1::jsonb)", [
+        JSON.stringify([{ image_path: `${alice.id}/00000000-0000-4000-8000-000000000000.webp` }, { label: "B" }]),
+      ]);
+      expect(err.code).toBe("42501");
+      expect(err.message).toMatch(/did not upload/);
+    }));
+
+  it("rejects the same image used twice in one poll", () =>
+    withRollback(async (db) => {
+      const alice = await db.createUser();
+      const image = await db.uploadImage(alice);
+      await db.as(alice);
+      const err = await db.expectError("select public.create_poll($1::jsonb)", [
+        JSON.stringify([{ image_path: image }, { label: "Cat", image_path: image }]),
+      ]);
+      expect(err.message).toMatch(/only once per poll/);
+    }));
+
+  it("the same image can be reused in another poll by its uploader", () =>
+    withRollback(async (db) => {
+      const alice = await db.createUser();
+      const image = await db.uploadImage(alice);
+      await db.createPoll(alice, [{ image_path: image }, { label: "B" }]);
+      const second = await db.createPoll(alice, [{ image_path: image }, { label: "C" }]);
+      expect(await db.optionIds(second)).toHaveLength(2);
     }));
 
   it("anonymous visitors cannot create polls", () =>

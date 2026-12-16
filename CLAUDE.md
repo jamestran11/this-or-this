@@ -25,31 +25,33 @@ Not used, on purpose: Prisma, tRPC, a custom API server. Supabase plus Next.js s
 2. **Schema changes are migration files** in `supabase/migrations/`, applied with the Supabase CLI via the `supabase` wrapper in `activate.ps1` (no global install, no Docker). Never edit the schema by hand in the dashboard without capturing it as a migration.
 3. **Types are generated from the database** into `packages/shared/src/database.types.ts`. Don't hand-write table types. After each migration is pushed: `supabase gen types typescript --linked --schema public` (keep the 2-line header). Supabase clients are typed with `<Database>`.
    - Migration workflow: `supabase migration new <name>`, write SQL plus tests in `packages/db-tests`, run `test-db` (applies the unpushed migration inside a rolled-back transaction), `supabase db push --remote --dry-run`, then **ask the user** before `supabase db push --remote --yes`, then regenerate types and run `test-db` again.
-   - `supabase issues --remote` runs Supabase's security advisor. Known, intentional warnings: "anonymous access policies" on polls/profiles/votes (anonymous users are real signed-in users here and these policies are scoped to their own rows), and "SECURITY DEFINER function executable" for `create_poll` (it's the only way to create polls and does its own auth checks).
+   - `supabase issues --remote` runs Supabase's security advisor. Known, intentional warnings: "anonymous access policies" on polls/profiles/votes/storage.objects (anonymous users are real signed-in users here and these policies are scoped to their own rows; guests can't upload, so they own no images), "SECURITY DEFINER function executable" for `create_poll` (it's the only way to create polls and does its own auth checks), and "leaked password protection disabled" (no passwords: sign-in is by email code).
+   - Helper functions that policies need but clients must not call go in the `private` schema (not exposed by the Data API), e.g. `private.poll_image_uploads_last_day()`. A policy on a table can't query that same table directly (Postgres reports infinite recursion); use such a helper.
 4. **Monorepo with npm workspaces:**
    ```
    apps/web          Next.js app
    apps/mobile       Expo app (later)
-   packages/shared   generated DB types, Zod schemas, shared logic
+   packages/shared   generated DB types, Zod schemas, shared logic, data access (api.ts)
    supabase/         migrations, seed data, config
    ```
 5. **Secrets:** only the public anon/publishable key goes in app code, via `.env.local` (git-ignored). The `service_role` key is never used in client code, never committed, and never pasted into chat.
-6. **Images:** resized/compressed in the browser before upload; file type and size limits enforced by Supabase Storage bucket settings and policies.
+6. **Images:** resized/compressed in the browser before upload; file type and size limits enforced by Supabase Storage bucket settings and policies. Bucket `poll-images` is **private**: images are shown through short-lived signed URLs, so hiding a poll hides its images. Paths are `<user id>/<random uuid>.<webp|jpg>`; no overwrites; `create_poll()` only accepts images the caller uploaded. Uploads go straight from the client to Storage (not through Next.js).
 7. Plan the data model so moderation (reporting, blocking, hiding content) can be added without rework. App Store review requires it for user-uploaded content.
+8. **Reuse for iOS:** anything both apps need (Supabase calls, validation, limits) goes in `packages/shared` as functions that take a Supabase client (`uploadPollImage`, `createPoll`, `getPoll`, ...). App code keeps only screens and platform-specific work (e.g. shrinking images: canvas on web, Expo image tools on iOS). Next.js server actions stay thin wrappers around the shared functions.
 
 ## Testing and verification
 
 Claude must verify its own work before calling something done:
 
 - `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` pass
-- **Vitest** for logic and Zod schemas
+- **Vitest** for logic and Zod schemas; code that needs a real browser (canvas, image decoding) goes in `*.browser.test.ts`, run in Chromium by `npm run test:browser`
 - **Playwright** for end-to-end flows, including screenshots to check the UI visually
 - **Security tests** in `packages/db-tests` that try to break the rules (double voting, editing or deleting another user's poll, reading data that should be hidden) and confirm they fail. Run with `test-db` (from `activate.ps1`). They connect to the hosted database, run each test in a transaction that is always rolled back, and apply any not-yet-pushed migrations inside that transaction, so new rules can be proven before pushing. Every new rule gets a test. Not in CI (needs the DB password).
 - GitHub Actions runs the checks on every push
 
 ## First milestone (web app)
 
-**Status (2026-12-15):** steps 1-3 done and verified (user tested email-code sign-up, sign-in and sign-out). **Next: step 4.** Write the step 4 plan for the user to review before coding.
+**Status (2026-12-15):** steps 1-3 done and verified (user tested email-code sign-up, sign-in and sign-out). Step 4 built, tested and pushed (`*_poll_images.sql`, `/polls/new`, `/polls/[id]`); **waiting for the user's hand test** (sign in, New poll, add a photo, post). Then step 5: write its plan for the user to review before coding.
 
 1. Monorepo scaffold, Next.js app, Supabase client wiring, CI
 2. Data model + RLS (`supabase/migrations/*_init_polls.sql`): profiles, polls, poll_options (2-4, text and/or image), votes (one per user per poll, final). Counts maintained by triggers. Polls are created only via `create_poll()`; `next_poll()` picks a random unvoted poll.
@@ -74,6 +76,8 @@ Claude must verify its own work before calling something done:
 
 - Expo iOS app reusing `packages/shared`
 - Content moderation, reporting, blocking users
+- Scheduled cleanup of unused images (picked but never posted, from deleted polls, from deleted accounts)
+- Storage trusts the file type the client reports (it doesn't inspect file contents); acceptable for now since only full accounts upload and images are only shown as images
 - Possible AI features: auto-tagging images, flagging inappropriate uploads, suggesting matchups
 
 ## Developer environment (self-contained: do not change the system)
@@ -100,7 +104,7 @@ Rules:
 - `activate.ps1` points `APPDATA` and `LOCALAPPDATA` at `cache\appdata\` for that window, because Next.js, Vitest and other tools write small config files there. Don't launch VS Code or other apps from an activated window.
 - After any tool run, check that nothing new appeared in `C:\Users\james` (outside `ThisOrThis`) or in `AppData`. If something did, report it and remove it.
 
-Commands (from the repo root, after activating): `npm run dev` (web app at http://127.0.0.1:3000), `npm run check` (typecheck, lint, unit tests, build), `npm run test:e2e` (Playwright).
+Commands (from the repo root, after activating): `npm run dev` (web app at http://127.0.0.1:3000), `npm run check` (typecheck, lint, unit tests, build), `npm run test:browser` (browser unit tests), `npm run test:e2e` (Playwright).
 - Bind dev servers to localhost (`next dev -H 127.0.0.1`) to avoid Windows Firewall rules. For Expo on the iPhone, use `npx expo start --tunnel`.
 - GitHub auth is the SSH key in `home\.ssh`. Git Credential Manager is disabled.
 - VS Code is installed normally. The project-only `.vscode/settings.json` (git-ignored) points it at the portable Git and loads `activate.ps1` in its terminals.

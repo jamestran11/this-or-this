@@ -1,0 +1,191 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "./database.types";
+import {
+  IMAGE_URL_TTL_SECONDS,
+  isImageContentType,
+  MAX_IMAGE_BYTES,
+  POLL_IMAGES_BUCKET,
+  pollImagePath,
+} from "./images";
+import { CreatePollInput } from "./poll";
+
+/**
+ * Data access shared by the web and mobile apps. Each function takes a Supabase client that
+ * carries the user's session, so every call runs with that user's permissions and the database
+ * rules apply. These functions only make the calls convenient and turn errors into friendly
+ * messages; they never decide what's allowed.
+ */
+export type Client = SupabaseClient<Database>;
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+
+const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+const fail = <T>(error: string): Result<T> => ({ ok: false, error });
+
+// ---------------------------------------------------------------------------------------------
+// Images
+// ---------------------------------------------------------------------------------------------
+
+export interface UploadPollImageInput {
+  /** The signed-in user's id. Uploads go into this user's folder. */
+  userId: string;
+  /** The already-shrunk image. Web passes a Blob; React Native can pass an ArrayBuffer. */
+  data: Blob | ArrayBuffer | Uint8Array;
+  contentType: string;
+  /** A fresh random UUID for the file name. Defaults to crypto.randomUUID(). */
+  fileId?: string;
+}
+
+/** Uploads an image for a poll option. Returns its storage path, to pass to createPoll(). */
+export async function uploadPollImage(client: Client, input: UploadPollImageInput): Promise<Result<string>> {
+  const { userId, data, contentType } = input;
+  if (!isImageContentType(contentType)) return fail("Images must be WebP or JPEG.");
+
+  const size = data instanceof Blob ? data.size : data.byteLength;
+  if (size === 0) return fail("That image is empty.");
+  if (size > MAX_IMAGE_BYTES) return fail("That image is too large, even after shrinking it.");
+
+  const fileId = input.fileId ?? randomUUID();
+  let path: string;
+  try {
+    path = pollImagePath(userId, contentType, fileId);
+  } catch {
+    return fail("Something went wrong preparing the upload. Please try again.");
+  }
+
+  const { error } = await client.storage.from(POLL_IMAGES_BUCKET).upload(path, data, {
+    contentType,
+    upsert: false,
+    // Files never change (no overwrites), so browsers may cache them for a long time.
+    cacheControl: "31536000",
+  });
+  if (error) return fail(uploadErrorMessage(error));
+  return ok(path);
+}
+
+function uploadErrorMessage(error: { message: string; status?: number; statusCode?: string }): string {
+  const status = String(error.status ?? error.statusCode ?? "");
+  const message = error.message.toLowerCase();
+  if (status === "413" || message.includes("maximum allowed size")) return "That image is too large.";
+  if (status === "415" || message.includes("mime type")) return "Images must be WebP or JPEG.";
+  if (status === "403" || message.includes("row-level security")) {
+    return "You can't upload this image. You need a full account, and there's a limit of 100 images per day.";
+  }
+  return "The image couldn't be uploaded. Check your connection and try again.";
+}
+
+function randomUUID(): string {
+  const cryptoApi = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  if (!cryptoApi?.randomUUID) {
+    throw new Error("crypto.randomUUID() is not available here: pass fileId to uploadPollImage()");
+  }
+  return cryptoApi.randomUUID();
+}
+
+/**
+ * Deletes the user's own images that no poll uses (e.g. ones removed from the form before
+ * posting). Images used by a poll are kept by the database; that's not an error. Best effort.
+ */
+export async function deleteUnusedPollImages(client: Client, paths: readonly string[]): Promise<void> {
+  if (paths.length === 0) return;
+  await client.storage.from(POLL_IMAGES_BUCKET).remove([...paths]);
+}
+
+/**
+ * Temporary links for showing images. Only images the user may see get a link (the bucket is
+ * private and the database decides). Paths without a link are missing from the result.
+ */
+export async function getPollImageUrls(client: Client, paths: readonly string[]): Promise<Map<string, string>> {
+  const urls = new Map<string, string>();
+  const unique = [...new Set(paths)];
+  if (unique.length === 0) return urls;
+
+  const { data, error } = await client.storage
+    .from(POLL_IMAGES_BUCKET)
+    .createSignedUrls(unique, IMAGE_URL_TTL_SECONDS);
+  if (error || !data) return urls;
+  for (const item of data) {
+    if (!item.error && item.path && item.signedUrl) urls.set(item.path, item.signedUrl);
+  }
+  return urls;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Polls
+// ---------------------------------------------------------------------------------------------
+
+/** Creates a poll through create_poll(). Returns the new poll's id. */
+export async function createPoll(client: Client, input: unknown): Promise<Result<string>> {
+  const parsed = CreatePollInput.safeParse(input);
+  if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Check the poll and try again.");
+  const poll = parsed.data;
+
+  const { data, error } = await client.rpc("create_poll", {
+    p_options: poll.options.map((o) => ({ label: o.label ?? null, image_path: o.image_path ?? null })),
+    p_title: poll.title,
+    p_category: poll.category,
+    p_tags: poll.tags,
+  });
+  if (error) return fail(createPollErrorMessage(error));
+  if (typeof data !== "string") return fail("Couldn't create the poll. Please try again.");
+  return ok(data);
+}
+
+function createPollErrorMessage(error: { code?: string; message: string }): string {
+  // Permission errors from Postgres itself (no session at all) aren't worded for people.
+  if (error.message.startsWith("permission denied")) return "Sign in to create a poll.";
+  // create_poll() raises these codes with messages written for people.
+  if (error.code === "22023" || error.code === "P0001" || error.code === "42501") return error.message;
+  return "Couldn't create the poll. Please try again.";
+}
+
+export interface PollOptionView {
+  id: string;
+  position: number;
+  label: string | null;
+  imagePath: string | null;
+  /** Temporary link to the image, or null if there's no image (or it can't be shown). */
+  imageUrl: string | null;
+}
+
+export interface PollView {
+  id: string;
+  title: string | null;
+  creatorId: string;
+  status: Database["public"]["Enums"]["poll_status"];
+  options: PollOptionView[];
+}
+
+/**
+ * A poll with its options and image links, or null if it doesn't exist or the user may not see
+ * it (the database decides; the two cases look the same on purpose).
+ */
+export async function getPoll(client: Client, pollId: string): Promise<Result<PollView | null>> {
+  const { data, error } = await client
+    .from("polls")
+    .select("id, title, creator_id, status, poll_options (id, position, label, image_path)")
+    .eq("id", pollId)
+    .order("position", { referencedTable: "poll_options" })
+    .maybeSingle();
+  if (error) return fail("Couldn't load the poll. Please try again.");
+  if (!data) return ok(null);
+
+  const urls = await getPollImageUrls(
+    client,
+    data.poll_options.flatMap((o) => (o.image_path ? [o.image_path] : [])),
+  );
+
+  return ok({
+    id: data.id,
+    title: data.title,
+    creatorId: data.creator_id,
+    status: data.status,
+    options: data.poll_options.map((o) => ({
+      id: o.id,
+      position: o.position,
+      label: o.label,
+      imagePath: o.image_path,
+      imageUrl: o.image_path ? (urls.get(o.image_path) ?? null) : null,
+    })),
+  });
+}

@@ -15,6 +15,7 @@
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "npm run test:e2e --workspace apps/web",
+    "test:browser": "npm run test:browser --workspace apps/web",
     "test:db": "npm run test:db --workspace packages/db-tests",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build"
   },

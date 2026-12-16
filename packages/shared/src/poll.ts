@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PollImagePath } from "./images";
 
 /**
  * Input rules for creating a poll. These mirror the database rules in create_poll()
@@ -19,7 +20,13 @@ const trimmedOrUndefined = (max: number) =>
 export const PollOptionInput = z
   .object({
     label: trimmedOrUndefined(120),
-    image_path: trimmedOrUndefined(512),
+    // Storage path returned by uploadPollImage(). Empty means "no image".
+    image_path: z
+      .string()
+      .trim()
+      .transform((s) => (s === "" ? undefined : s))
+      .pipe(PollImagePath.optional())
+      .optional(),
   })
   .refine((o) => o.label !== undefined || o.image_path !== undefined, {
     message: "Each option needs text or an image",
@@ -44,5 +51,12 @@ export const CreatePollInput = z
       return new Set(textOnly).size === textOnly.length;
     },
     { message: "Options must be different from each other", path: ["options"] },
+  )
+  .refine(
+    (poll) => {
+      const images = poll.options.flatMap((o) => (o.image_path === undefined ? [] : [o.image_path]));
+      return new Set(images).size === images.length;
+    },
+    { message: "Each image can be used only once per poll", path: ["options"] },
   );
 export type CreatePollInput = z.infer<typeof CreatePollInput>;

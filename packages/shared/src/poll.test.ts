@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { CreatePollInput } from "./poll";
 
 const valid = { options: [{ label: "5080 GPU" }, { label: "5070 GPU" }] };
+const USER = "6f1c2d3e-4b5a-4c7d-8e9f-0a1b2c3d4e5f";
+const IMG_A = `${USER}/0b2f6a1c-9d8e-4f7a-b6c5-d4e3f2a1b0c9.webp`;
+const IMG_B = `${USER}/1c3a7b2d-0e9f-4a8b-87d6-e5f4a3b2c1d0.jpg`;
 
 describe("CreatePollInput", () => {
   it("accepts a simple text poll", () => {
@@ -20,9 +23,25 @@ describe("CreatePollInput", () => {
 
   it("accepts image options and mixed options", () => {
     const r = CreatePollInput.safeParse({
-      options: [{ image_path: "u/a.webp" }, { label: "Text", image_path: "u/b.webp" }],
+      options: [{ image_path: IMG_A }, { label: "Text", image_path: IMG_B }],
     });
     expect(r.success).toBe(true);
+  });
+
+  it("treats an empty image path as no image", () => {
+    const r = CreatePollInput.parse({ options: [{ label: "A", image_path: "" }, { label: "B" }] });
+    expect(r.options[0]).toEqual({ label: "A", image_path: undefined });
+  });
+
+  it("rejects image paths that aren't bucket file names", () => {
+    for (const bad of ["u/a.webp", "../x.webp", `${IMG_A}.png`]) {
+      expect(CreatePollInput.safeParse({ options: [{ image_path: bad }, { label: "B" }] }).success, bad).toBe(false);
+    }
+  });
+
+  it("rejects the same image used twice", () => {
+    const r = CreatePollInput.safeParse({ options: [{ image_path: IMG_A }, { label: "Cat", image_path: IMG_A }] });
+    expect(r.success).toBe(false);
   });
 
   it("rejects an option with neither text nor image", () => {
