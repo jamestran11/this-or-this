@@ -9,7 +9,11 @@ export default function Home() {
       <p className="text-lg text-zinc-600 dark:text-zinc-400">
         Two images. Pick the one you like more.
       </p>
-      <Suspense fallback={<StatusBadge state="checking" message="Checking backend…" />}>
+      <Suspense
+        fallback={
+          <StatusBadge state="checking" message="Checking backend…" testId="supabase-status-loading" />
+        }
+      >
         <SupabaseStatus />
       </Suspense>
     </main>
@@ -48,9 +52,11 @@ async function checkSupabase(): Promise<{ state: "ok" | "error"; message: string
 function StatusBadge({
   state,
   message,
+  testId = "supabase-status",
 }: {
   state: "checking" | "ok" | "error";
   message: string;
+  testId?: string;
 }) {
   const styles = {
     checking: "border-zinc-300 text-zinc-600",
@@ -58,7 +64,7 @@ function StatusBadge({
     error: "border-red-600 text-red-700 dark:text-red-400",
   }[state];
   return (
-    <p data-testid="supabase-status" data-state={state} className={`rounded-md border px-4 py-2 text-sm ${styles}`}>
+    <p data-testid={testId} data-state={state} className={`rounded-md border px-4 py-2 text-sm ${styles}`}>
       {message}
     </p>
   );

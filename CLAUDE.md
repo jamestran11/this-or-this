@@ -80,7 +80,7 @@ Rules:
 - **Never install anything system-wide.** No installers, `winget`, `choco`, Docker, or Windows services. No changes to the registry, permanent environment variables, execution policy, or the real `C:\Users\james` folder.
 - Run CLIs as project dev dependencies via `npx`, not global installs.
 - **Supabase CLI: always use the `supabase` command defined by `activate.ps1`, never `npx supabase`.** The CLI ignores HOME and writes to `C:\Users\james\.supabase`; the wrapper redirects it into `home\` for each run. Telemetry is disabled.
-- `create-next-app` and similar tools save preferences to `%APPDATA%`. When running one, set `$env:APPDATA` to `C:\Users\james\ThisOrThis\cache\appdata` for that window first.
+- `activate.ps1` points `APPDATA` and `LOCALAPPDATA` at `cache\appdata\` for that window, because Next.js, Vitest and other tools write small config files there. Don't launch VS Code or other apps from an activated window.
 - After any tool run, check that nothing new appeared in `C:\Users\james` (outside `ThisOrThis`) or in `AppData`. If something did, report it and remove it.
 
 Commands (from the repo root, after activating): `npm run dev` (web app at http://127.0.0.1:3000), `npm run check` (typecheck, lint, unit tests, build), `npm run test:e2e` (Playwright).
