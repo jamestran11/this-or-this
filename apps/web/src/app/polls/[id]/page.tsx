@@ -1,4 +1,4 @@
-import { getMyVote, getPoll } from "@this-or-this/shared";
+import { getMyVote, getPoll, getPollResults } from "@this-or-this/shared";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
@@ -38,13 +38,18 @@ async function PollContent({ params }: Pick<PageProps<"/polls/[id]">, "params">)
       </p>
     );
   }
-  if (!poll.ok || !poll.value) notFound();
+  if (!poll.ok || !poll.value || !myVote.ok) notFound();
+
+  // Results are for people who voted on this poll, and its creator (the database checks too).
+  const maySeeResults = myVote.value !== null || (viewer.kind !== "none" && viewer.id === poll.value.creatorId);
+  const results = maySeeResults ? await getPollResults(supabase, id) : null;
 
   return (
     <PollVoter
       mode="single"
       initialPoll={poll.value}
-      initialVote={myVote.ok ? myVote.value : null}
+      initialVote={myVote.value}
+      initialResults={results?.ok ? results.value : null}
       viewerId={viewer.kind === "none" ? null : viewer.id}
     />
   );

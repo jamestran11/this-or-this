@@ -25,7 +25,7 @@ Not used, on purpose: Prisma, tRPC, a custom API server. Supabase plus Next.js s
 2. **Schema changes are migration files** in `supabase/migrations/`, applied with the Supabase CLI via the `supabase` wrapper in `activate.ps1` (no global install, no Docker). Never edit the schema by hand in the dashboard without capturing it as a migration.
 3. **Types are generated from the database** into `packages/shared/src/database.types.ts`. Don't hand-write table types. After each migration is pushed: `supabase gen types typescript --linked --schema public` (keep the 2-line header). Supabase clients are typed with `<Database>`.
    - Migration workflow: `supabase migration new <name>`, write SQL plus tests in `packages/db-tests`, run `test-db` (applies the unpushed migration inside a rolled-back transaction), `supabase db push --remote --dry-run`, then **ask the user** before `supabase db push --remote --yes`, then regenerate types and run `test-db` again.
-   - `supabase issues --remote` runs Supabase's security advisor. Known, intentional warnings: "anonymous access policies" on polls/profiles/votes/storage.objects (anonymous users are real signed-in users here and these policies are scoped to their own rows; guests can't upload, so they own no images), "SECURITY DEFINER function executable" for `create_poll` (it's the only way to create polls and does its own auth checks), and "leaked password protection disabled" (no passwords: sign-in is by email code).
+   - `supabase issues --remote` runs Supabase's security advisor. Known, intentional warnings: "anonymous access policies" on polls/profiles/votes/storage.objects (anonymous users are real signed-in users here and these policies are scoped to their own rows; guests can't upload, so they own no images), "SECURITY DEFINER function executable" for `create_poll`, `poll_results` and `my_polls` (each is the only way to do its job and does its own auth checks), and "leaked password protection disabled" (no passwords: sign-in is by email code).
    - Helper functions that policies need but clients must not call go in the `private` schema (not exposed by the Data API), e.g. `private.poll_image_uploads_last_day()`. A policy on a table can't query that same table directly (Postgres reports infinite recursion); use such a helper.
 4. **Monorepo with npm workspaces:**
    ```
@@ -51,7 +51,7 @@ Claude must verify its own work before calling something done:
 
 ## First milestone (web app)
 
-**Status (2026-12-15):** steps 1-3 done and verified (user tested email-code sign-up, sign-in and sign-out). Step 4 done and verified (user posted polls with photos). Step 5 built, tested and pushed (`*_voting.sql`; home page `/` is the voting screen with Skip; poll pages vote too); **waiting for the user's hand test** (vote signed out, as a guest, and signed in). Then step 6: write its plan for the user to review before coding.
+**Status (2026-12-15):** steps 1-3 done and verified (user tested email-code sign-up, sign-in and sign-out). Step 4 done and verified (user posted polls with photos). Step 5 done (`*_voting.sql`; home page `/` is the voting screen with Skip; poll pages vote too). Step 6 built, tested and pushed (`*_results.sql`, results after voting, `/polls/mine`); **waiting for the user's hand test**. That completes the first milestone; next: agree with the user on the next milestone (hosting on Vercel, moderation, iOS app...).
 
 1. Monorepo scaffold, Next.js app, Supabase client wiring, CI
 2. Data model + RLS (`supabase/migrations/*_init_polls.sql`): profiles, polls, poll_options (2-4, text and/or image), votes (one per user per poll, final). Counts maintained by triggers. Polls are created only via `create_poll()`; `next_poll()` picks a random unvoted poll.
@@ -63,6 +63,8 @@ Claude must verify its own work before calling something done:
 **Decision: anonymous voting is allowed.** Visitors get a Supabase anonymous account automatically (it can be upgraded to a full account later). One vote per account per poll is enforced by the votes primary key. Known limit: a new private window or cleared cookies means a new anonymous account. Supabase's per-IP rate limit on anonymous sign-ins slows abuse; add CAPTCHA (Cloudflare Turnstile) later if needed.
 
 **Decision: only full (non-anonymous) accounts can create polls**, max 20 per day. Anonymous visitors can vote only.
+
+**Decision: results only after voting** (or for the poll's creator), enforced in the database: the count columns (`polls.total_votes`, `poll_options.vote_count`) have no SELECT grant; counts come only from `poll_results()` and `my_polls()`. Poll tables use column-level grants, so a new column is unreadable until granted, and clients must select columns explicitly (no `select *`).
 
 **Decision: sign-in is by emailed one-time code** (no passwords, no OAuth for now). `/sign-in` handles both:
 - Not signed in: `signInWithOtp` (creates the account if new), then `verifyOtp` type `email`.

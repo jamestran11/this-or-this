@@ -1,6 +1,12 @@
 "use client";
 
-import { rememberSkip, type PollOptionView, type PollView } from "@this-or-this/shared";
+import {
+  rememberSkip,
+  type OptionResultView,
+  type PollOptionView,
+  type PollResultsView,
+  type PollView,
+} from "@this-or-this/shared";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
@@ -21,6 +27,8 @@ interface Props {
   initialPoll: PollView | null;
   /** The option the viewer already voted for in initialPoll, if any. */
   initialVote: string | null;
+  /** Results for initialPoll, if the viewer may see them (voted on it, or created it). */
+  initialResults: PollResultsView | null;
   /** The signed-in user (full or guest), or null without a session. */
   viewerId: string | null;
 }
@@ -29,12 +37,13 @@ type VoteState =
   | { status: "open" }
   | { status: "voted"; optionId: string | null; alreadyVoted: boolean };
 
-export function PollVoter({ mode, initialPoll, initialVote, viewerId }: Props) {
+export function PollVoter({ mode, initialPoll, initialVote, initialResults, viewerId }: Props) {
   const router = useRouter();
   const [poll, setPoll] = useState(initialPoll);
   const [vote, setVote] = useState<VoteState>(
     initialVote ? { status: "voted", optionId: initialVote, alreadyVoted: false } : { status: "open" },
   );
+  const [results, setResults] = useState(initialResults);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -84,6 +93,7 @@ export function PollVoter({ mode, initialPoll, initialVote, viewerId }: Props) {
         optionId: result.value.alreadyVoted ? null : option.id,
         alreadyVoted: result.value.alreadyVoted,
       });
+      setResults(result.value.results);
       // A new guest session changes the header ("Voting as guest"): re-render server parts.
       if (session.created) router.refresh();
     });
@@ -99,6 +109,7 @@ export function PollVoter({ mode, initialPoll, initialVote, viewerId }: Props) {
       }
       setPoll(result.value);
       setVote({ status: "open" });
+      setResults(null);
       window.scrollTo({ top: 0 });
     });
   }
@@ -129,6 +140,7 @@ export function PollVoter({ mode, initialPoll, initialVote, viewerId }: Props) {
 
   const isOwnPoll = userId === poll.creatorId;
   const canVote = vote.status === "open" && !isOwnPoll && poll.status === "active";
+  const resultFor = (optionId: string) => results?.options.find((r) => r.optionId === optionId) ?? null;
 
   return (
     <section className="flex flex-col gap-6" data-testid="poll-voter" data-poll-id={poll.id}>
@@ -140,7 +152,7 @@ export function PollVoter({ mode, initialPoll, initialVote, viewerId }: Props) {
       )}
       {isOwnPoll && (
         <p role="status" className="rounded-md bg-muted p-3 text-sm text-muted-foreground">
-          This is your poll. You can&apos;t vote on it, but others can.
+          This is your poll. You can&apos;t vote on it, but you can watch the results.
         </p>
       )}
 
@@ -152,6 +164,7 @@ export function PollVoter({ mode, initialPoll, initialVote, viewerId }: Props) {
               option={option}
               chosen={vote.status === "voted" && vote.optionId === option.id}
               voted={vote.status === "voted"}
+              result={resultFor(option.id)}
               disabled={!canVote || pending}
               onVote={() => castVote(option)}
             />
@@ -163,6 +176,11 @@ export function PollVoter({ mode, initialPoll, initialVote, viewerId }: Props) {
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
+          </p>
+        )}
+        {results && (
+          <p className="text-sm font-medium" data-testid="results-total">
+            {results.total === 0 ? "No votes yet" : `${results.total} ${results.total === 1 ? "vote" : "votes"}`}
           </p>
         )}
         {vote.status === "voted" && (
@@ -197,22 +215,29 @@ function OptionButton({
   option,
   chosen,
   voted,
+  result,
   disabled,
   onVote,
 }: {
   option: PollOptionView;
   chosen: boolean;
   voted: boolean;
+  result: OptionResultView | null;
   disabled: boolean;
   onVote: () => void;
 }) {
   const name = option.label ?? `Option ${option.position}`;
+  const resultText = result ? `${result.percent}%, ${result.votes} ${result.votes === 1 ? "vote" : "votes"}` : null;
+  const label = [voted || result ? name : `Vote for ${name}`, chosen && "your vote", resultText]
+    .filter(Boolean)
+    .join(", ");
+
   return (
     <button
       type="button"
       onClick={onVote}
       disabled={disabled}
-      aria-label={voted ? (chosen ? `${name} (your vote)` : name) : `Vote for ${name}`}
+      aria-label={label}
       data-testid="vote-option"
       data-chosen={chosen || undefined}
       className={cn(
@@ -220,7 +245,7 @@ function OptionButton({
         "outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
         !disabled && "cursor-pointer hover:ring-2 hover:ring-primary/60 active:scale-[0.99]",
         chosen && "ring-3 ring-primary",
-        voted && !chosen && "opacity-60",
+        voted && !chosen && "opacity-75",
       )}
     >
       {option.imagePath &&
@@ -235,9 +260,30 @@ function OptionButton({
           </div>
         ))}
       {option.label && <span className="p-4 text-center text-lg font-medium">{option.label}</span>}
-      {chosen && (
-        <span className="absolute top-2 right-2 rounded-full bg-primary px-2.5 py-0.5 text-xs font-medium text-primary-foreground">
-          Your vote
+
+      {(result || chosen) && (
+        <span className="mt-auto flex flex-col gap-1.5 border-t px-3 py-2.5" data-testid={result ? "option-result" : undefined}>
+          <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+            {result && <span className="text-lg font-semibold tabular-nums">{result.percent}%</span>}
+            {chosen && (
+              <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">
+                Your vote
+              </span>
+            )}
+            {result && (
+              <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+                {result.votes} {result.votes === 1 ? "vote" : "votes"}
+              </span>
+            )}
+          </span>
+          {result && (
+            <span className="h-2 overflow-hidden rounded-full bg-muted">
+              <span
+                className={cn("block h-full rounded-full transition-[width] duration-500", chosen ? "bg-primary" : "bg-foreground/40")}
+                style={{ width: `${result.percent}%` }}
+              />
+            </span>
+          )}
         </span>
       )}
     </button>

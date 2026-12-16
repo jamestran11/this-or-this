@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   castVote,
   createPoll,
+  getMyPolls,
   getMyVote,
   getNextPollId,
+  getPollResults,
   getPoll,
   MAX_SKIPPED_POLLS,
   rememberSkip,
@@ -222,5 +224,49 @@ describe("getMyVote", () => {
   it("returns null for visitors without a session", async () => {
     const { client } = fakeClient({ maybeSingle: async () => ({ data: null, error: { code: "42501", message: "permission denied" } }) });
     expect(await getMyVote(client, "p1")).toEqual({ ok: true, value: null });
+  });
+});
+describe("getPollResults", () => {
+  it("turns counts into percentages, in option order", async () => {
+    const { client, rpc } = fakeClient({
+      rpc: async () => ({
+        data: [
+          { option_id: "o2", position: 2, vote_count: 1 },
+          { option_id: "o1", position: 1, vote_count: 2 },
+        ],
+        error: null,
+      }),
+    });
+    expect(await getPollResults(client, "p1")).toEqual({
+      ok: true,
+      value: {
+        total: 3,
+        options: [
+          { optionId: "o1", votes: 2, percent: 67 },
+          { optionId: "o2", votes: 1, percent: 33 },
+        ],
+      },
+    });
+    expect(rpc).toHaveBeenCalledWith("poll_results", { p_poll_id: "p1" });
+  });
+
+  it("says to vote first when the database refuses", async () => {
+    const { client } = fakeClient({ rpc: async () => ({ data: null, error: { code: "42501", message: "Vote first to see the results" } }) });
+    expect(await getPollResults(client, "p1")).toEqual({ ok: false, error: "Vote first to see the results." });
+  });
+});
+
+describe("getMyPolls", () => {
+  it("maps the rows", async () => {
+    const { client } = fakeClient({
+      rpc: async () => ({
+        data: [{ id: "p1", title: null, status: "active", total_votes: 4, created_at: "2026-12-15T10:00:00Z" }],
+        error: null,
+      }),
+    });
+    expect(await getMyPolls(client)).toEqual({
+      ok: true,
+      value: [{ id: "p1", title: null, status: "active", totalVotes: 4, createdAt: "2026-12-15T10:00:00Z" }],
+    });
   });
 });

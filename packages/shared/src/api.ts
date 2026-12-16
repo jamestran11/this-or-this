@@ -8,6 +8,7 @@ import {
   pollImagePath,
 } from "./images";
 import { CreatePollInput } from "./poll";
+import { computePollResults } from "./vote";
 
 /**
  * Data access shared by the web and mobile apps. Each function takes a Supabase client that
@@ -193,6 +194,64 @@ export async function getMyVote(client: Client, pollId: string): Promise<Result<
     return fail("Couldn't load your vote. Please try again.");
   }
   return ok(data?.option_id ?? null);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Results
+// ---------------------------------------------------------------------------------------------
+
+export interface OptionResultView {
+  optionId: string;
+  votes: number;
+  /** Whole-number percentage; all options add up to exactly 100 (or are all 0). */
+  percent: number;
+}
+
+export interface PollResultsView {
+  total: number;
+  options: OptionResultView[];
+}
+
+/**
+ * Vote counts and percentages for a poll. The database only gives them to people who voted on
+ * the poll and to its creator; everyone else gets an error saying to vote first.
+ */
+export async function getPollResults(client: Client, pollId: string): Promise<Result<PollResultsView>> {
+  const { data, error } = await client.rpc("poll_results", { p_poll_id: pollId });
+  if (error) {
+    if (error.code === "42501") return fail("Vote first to see the results.");
+    if (error.code === "P0002") return fail("This poll isn't available.");
+    return fail("Couldn't load the results. Please try again.");
+  }
+  const rows = [...(data ?? [])].sort((a, b) => a.position - b.position);
+  const computed = computePollResults(rows.map((r) => r.vote_count));
+  return ok({
+    total: computed.total,
+    options: rows.map((r, i) => ({ optionId: r.option_id, ...computed.options[i]! })),
+  });
+}
+
+export interface MyPollView {
+  id: string;
+  title: string | null;
+  status: Database["public"]["Enums"]["poll_status"];
+  totalVotes: number;
+  createdAt: string;
+}
+
+/** The signed-in user's own polls, newest first, with total votes. */
+export async function getMyPolls(client: Client, limit = 50): Promise<Result<MyPollView[]>> {
+  const { data, error } = await client.rpc("my_polls", { p_limit: limit });
+  if (error) return fail("Couldn't load your polls. Please try again.");
+  return ok(
+    (data ?? []).map((p) => ({
+      id: p.id,
+      title: p.title,
+      status: p.status,
+      totalVotes: p.total_votes,
+      createdAt: p.created_at,
+    })),
+  );
 }
 
 // ---------------------------------------------------------------------------------------------

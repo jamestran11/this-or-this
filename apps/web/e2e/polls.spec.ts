@@ -17,3 +17,8 @@ test("a poll link that doesn't exist shows not found", async ({ page }) => {
     await expect(page.getByText(/could not be found/i)).toBeVisible();
   }
 });
+
+test("visitors who open My polls are sent to sign in first", async ({ page }) => {
+  await page.goto("/polls/mine");
+  await expect(page).toHaveURL((url) => url.pathname === "/sign-in" && url.searchParams.get("next") === "/polls/mine");
+});

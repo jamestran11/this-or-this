@@ -128,7 +128,7 @@ describe("vote privacy", () => {
       await db.query(VOTE, [pollId, optA]);
       await db.as(creator);
       expect((await db.query("select * from public.votes where poll_id = $1", [pollId])).rowCount).toBe(0);
-      const totals = await db.query("select vote_count from public.poll_options where poll_id = $1 order by position", [pollId]);
+      const totals = await db.query('select vote_count from public.poll_results($1) order by "position"', [pollId]);
       expect(totals.rows.map((r) => r.vote_count)).toEqual([1, 0, 0]);
     }));
 

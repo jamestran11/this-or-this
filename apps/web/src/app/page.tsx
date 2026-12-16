@@ -42,6 +42,7 @@ async function HomeVoting() {
       mode="feed"
       initialPoll={result.value}
       initialVote={null}
+      initialResults={null}
       viewerId={viewer.kind === "none" ? null : viewer.id}
     />
   );

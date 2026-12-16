@@ -13,7 +13,10 @@ export async function AccountMenu() {
         <Link href="/polls/new" className={buttonVariants({ size: "sm" })}>
           New poll
         </Link>
-        <span className="max-w-48 truncate text-muted-foreground" title={viewer.email ?? undefined}>
+        <Link href="/polls/mine" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+          My polls
+        </Link>
+        <span className="hidden max-w-48 truncate text-muted-foreground sm:inline" title={viewer.email ?? undefined}>
           {viewer.email ?? "Signed in"}
         </span>
         <form action={signOut}>

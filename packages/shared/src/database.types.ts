@@ -106,8 +106,18 @@ isOneToOne: false
             "create_poll":
 { Args: { "p_category"?: string,"p_options": Json,"p_tags"?: (string)[],"p_title"?: string }; Returns: string
                            },
+"my_polls":
+{ Args: { "p_limit"?: number }; Returns: {
+              "created_at": string,"id": string,"status": Database["public"]['Enums']["poll_status"],"title": string,"total_votes": number
+            }[]
+                           },
 "next_poll":
 { Args: { "p_skip"?: (string)[] }; Returns: string
+                           },
+"poll_results":
+{ Args: { "p_poll_id": string }; Returns: {
+              "option_id": string,"position": number,"vote_count": number
+            }[]
                            }
           }
           Enums: {

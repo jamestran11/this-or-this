@@ -1,6 +1,14 @@
 "use server";
 
-import { castVote, getNextPoll, MAX_SKIPPED_POLLS, type PollView, type Result } from "@this-or-this/shared";
+import {
+  castVote,
+  getNextPoll,
+  getPollResults,
+  MAX_SKIPPED_POLLS,
+  type PollResultsView,
+  type PollView,
+  type Result,
+} from "@this-or-this/shared";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
@@ -12,10 +20,19 @@ import { createClient } from "@/lib/supabase/server";
 const Id = z.uuid();
 const BAD_INPUT = "Something went wrong. Please reload the page.";
 
-export async function voteAction(pollId: string, optionId: string): Promise<Result<{ alreadyVoted: boolean }>> {
+export interface VoteOutcome {
+  alreadyVoted: boolean;
+  /** The results, now that the user has voted (null if they couldn't be loaded). */
+  results: PollResultsView | null;
+}
+
+export async function voteAction(pollId: string, optionId: string): Promise<Result<VoteOutcome>> {
   if (!Id.safeParse(pollId).success || !Id.safeParse(optionId).success) return { ok: false, error: BAD_INPUT };
   const supabase = await createClient();
-  return castVote(supabase, pollId, optionId);
+  const vote = await castVote(supabase, pollId, optionId);
+  if (!vote.ok) return vote;
+  const results = await getPollResults(supabase, pollId);
+  return { ok: true, value: { alreadyVoted: vote.value.alreadyVoted, results: results.ok ? results.value : null } };
 }
 
 /** The next poll to show (with image links), or null when there's nothing left. */
