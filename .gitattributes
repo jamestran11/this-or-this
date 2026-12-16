@@ -1,0 +1,5 @@
+# Normalize line endings: LF in the repo, so CI (Linux) and Windows agree.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

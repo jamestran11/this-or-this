@@ -1,0 +1,31 @@
+import "server-only";
+import { createServerClient } from "@supabase/ssr";
+import { cookies } from "next/headers";
+import { requireSupabaseEnv } from "@/lib/env";
+
+/**
+ * Supabase client for Server Components, Server Functions and Route Handlers.
+ * Create a new one per request; never share it between requests.
+ */
+export async function createClient() {
+  const { url, publishableKey } = requireSupabaseEnv();
+  const cookieStore = await cookies();
+
+  return createServerClient(url, publishableKey, {
+    cookies: {
+      getAll() {
+        return cookieStore.getAll();
+      },
+      setAll(cookiesToSet) {
+        try {
+          for (const { name, value, options } of cookiesToSet) {
+            cookieStore.set(name, value, options);
+          }
+        } catch {
+          // Server Components can't set cookies. That's fine: src/proxy.ts refreshes
+          // the session cookies on every request before rendering.
+        }
+      },
+    },
+  });
+}

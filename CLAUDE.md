@@ -52,7 +52,7 @@ Claude must verify its own work before calling something done:
 5. Voting flow: show the next pair the user hasn't voted on, record the vote
 6. Results view: vote counts and percentages per pair
 
-**Open decision (ask before step 2):** require sign-up to vote, or allow Supabase anonymous sign-ins that can be upgraded to a full account later?
+**Decision: anonymous voting is allowed.** Visitors get a Supabase anonymous account automatically (it can be upgraded to a full account later). One vote per account per pair is enforced by a unique constraint in Postgres. Known limit: a new private window or cleared cookies means a new anonymous account. Supabase's per-IP rate limit on anonymous sign-ins slows abuse; add CAPTCHA (Cloudflare Turnstile) later if needed. Uploading pairs may require a full account (decide at step 4).
 
 ## Later
 
@@ -79,6 +79,11 @@ Rules:
 
 - **Never install anything system-wide.** No installers, `winget`, `choco`, Docker, or Windows services. No changes to the registry, permanent environment variables, execution policy, or the real `C:\Users\james` folder.
 - Run CLIs as project dev dependencies via `npx`, not global installs.
+- **Supabase CLI: always use the `supabase` command defined by `activate.ps1`, never `npx supabase`.** The CLI ignores HOME and writes to `C:\Users\james\.supabase`; the wrapper redirects it into `home\` for each run. Telemetry is disabled.
+- `create-next-app` and similar tools save preferences to `%APPDATA%`. When running one, set `$env:APPDATA` to `C:\Users\james\ThisOrThis\cache\appdata` for that window first.
+- After any tool run, check that nothing new appeared in `C:\Users\james` (outside `ThisOrThis`) or in `AppData`. If something did, report it and remove it.
+
+Commands (from the repo root, after activating): `npm run dev` (web app at http://127.0.0.1:3000), `npm run check` (typecheck, lint, unit tests, build), `npm run test:e2e` (Playwright).
 - Bind dev servers to localhost (`next dev -H 127.0.0.1`) to avoid Windows Firewall rules. For Expo on the iPhone, use `npx expo start --tunnel`.
 - GitHub auth is the SSH key in `home\.ssh`. Git Credential Manager is disabled.
 - VS Code is installed normally. The project-only `.vscode/settings.json` (git-ignored) points it at the portable Git and loads `activate.ps1` in its terminals.
