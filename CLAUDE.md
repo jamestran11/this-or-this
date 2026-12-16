@@ -1,6 +1,8 @@
 # ThisOrThis
 
-A web app (and later an iOS app) that shows users two images and asks which one they prefer. Users vote, and the app shows results.
+A web app (and later an iOS app) that shows users a **poll** with 2-4 **options** and asks which one they prefer. An option is text ("5080 GPU"), an image, or both. Users vote, and the app shows results.
+
+Vocabulary: always "poll" and "option" in code, database and UI copy. (Early notes said "pair"; that's replaced.)
 
 **Goal:** a robust, working app. Correctness and reliability come first. Prefer well-established, conventional tools and patterns. Avoid clever shortcuts and extra layers.
 
@@ -19,8 +21,8 @@ Not used, on purpose: Prisma, tRPC, a custom API server. Supabase plus Next.js s
 
 ## Architecture rules
 
-1. **Business rules live in the database.** One vote per user per pair, who can create/delete what, upload limits, and later blocking/reporting are enforced with Postgres constraints, Row Level Security (RLS) policies, and Postgres functions where needed. Every table has RLS enabled. The web and iOS apps are thin clients that cannot bypass these rules.
-2. **Schema changes are migration files** in `supabase/migrations/`, applied with the Supabase CLI run via `npx` (no global install, no Docker). Never edit the schema by hand in the dashboard without capturing it as a migration.
+1. **Business rules live in the database.** One vote per user per poll, who can create/delete what, upload limits, and later blocking/reporting are enforced with Postgres constraints, Row Level Security (RLS) policies, and Postgres functions where needed. Every table has RLS enabled. The web and iOS apps are thin clients that cannot bypass these rules.
+2. **Schema changes are migration files** in `supabase/migrations/`, applied with the Supabase CLI via the `supabase` wrapper in `activate.ps1` (no global install, no Docker). Never edit the schema by hand in the dashboard without capturing it as a migration.
 3. **Types are generated from the database** (`supabase gen types`) into `packages/shared`. Don't hand-write table types.
 4. **Monorepo with npm workspaces:**
    ```
@@ -40,19 +42,21 @@ Claude must verify its own work before calling something done:
 - `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build` pass
 - **Vitest** for logic and Zod schemas
 - **Playwright** for end-to-end flows, including screenshots to check the UI visually
-- **Security tests** that try to break the rules (double voting, editing or deleting another user's pair, reading data that should be hidden) and confirm they fail
+- **Security tests** in `packages/db-tests` that try to break the rules (double voting, editing or deleting another user's poll, reading data that should be hidden) and confirm they fail. Run with `test-db` (from `activate.ps1`). They connect to the hosted database, run each test in a transaction that is always rolled back, and apply any not-yet-pushed migrations inside that transaction, so new rules can be proven before pushing. Every new rule gets a test. Not in CI (needs the DB password).
 - GitHub Actions runs the checks on every push
 
 ## First milestone (web app)
 
 1. Monorepo scaffold, Next.js app, Supabase client wiring, CI
-2. Data model + RLS: profiles, pairs (image A, image B, creator, optional tags/category), votes (user, pair, choice, timestamp; unique per user+pair)
+2. Data model + RLS (`supabase/migrations/*_init_polls.sql`): profiles, polls, poll_options (2-4, text and/or image), votes (one per user per poll, final). Counts maintained by triggers. Polls are created only via `create_poll()`; `next_poll()` picks a random unvoted poll.
 3. Auth with Supabase
-4. Upload a pair of images (Supabase Storage)
-5. Voting flow: show the next pair the user hasn't voted on, record the vote
-6. Results view: vote counts and percentages per pair
+4. Image upload for options (Supabase Storage, paths `<user id>/...`)
+5. Voting flow: show the next poll the user hasn't voted on, record the vote
+6. Results view: vote counts and percentages per option (`computePollResults` in packages/shared)
 
-**Decision: anonymous voting is allowed.** Visitors get a Supabase anonymous account automatically (it can be upgraded to a full account later). One vote per account per pair is enforced by a unique constraint in Postgres. Known limit: a new private window or cleared cookies means a new anonymous account. Supabase's per-IP rate limit on anonymous sign-ins slows abuse; add CAPTCHA (Cloudflare Turnstile) later if needed. Uploading pairs may require a full account (decide at step 4).
+**Decision: anonymous voting is allowed.** Visitors get a Supabase anonymous account automatically (it can be upgraded to a full account later). One vote per account per poll is enforced by the votes primary key. Known limit: a new private window or cleared cookies means a new anonymous account. Supabase's per-IP rate limit on anonymous sign-ins slows abuse; add CAPTCHA (Cloudflare Turnstile) later if needed.
+
+**Decision: only full (non-anonymous) accounts can create polls**, max 20 per day. Anonymous visitors can vote only.
 
 ## Later
 
@@ -79,7 +83,7 @@ Rules:
 
 - **Never install anything system-wide.** No installers, `winget`, `choco`, Docker, or Windows services. No changes to the registry, permanent environment variables, execution policy, or the real `C:\Users\james` folder.
 - Run CLIs as project dev dependencies via `npx`, not global installs.
-- **Supabase CLI: always use the `supabase` command defined by `activate.ps1`, never `npx supabase`.** The CLI ignores HOME and writes to `C:\Users\james\.supabase`; the wrapper redirects it into `home\` for each run. Telemetry is disabled.
+- **Supabase CLI: always use the `supabase` command defined by `activate.ps1`, never `npx supabase`.** The CLI ignores HOME and writes to `C:\Users\james\.supabase`; the wrapper redirects it into `home\` for each run. Telemetry is disabled. Don't use `supabase login` (it can store the token in Windows Credential Manager). The wrapper reads a personal access token from `home\.supabase-token` and passes it as `SUPABASE_ACCESS_TOKEN` for that run only. Claude never reads, prints or asks for that token.
 - `activate.ps1` points `APPDATA` and `LOCALAPPDATA` at `cache\appdata\` for that window, because Next.js, Vitest and other tools write small config files there. Don't launch VS Code or other apps from an activated window.
 - After any tool run, check that nothing new appeared in `C:\Users\james` (outside `ThisOrThis`) or in `AppData`. If something did, report it and remove it.
 

@@ -1,37 +1,48 @@
-import { z } from "zod";
-
-/** Which image in a pair a vote is for. Mirrors the database's choice column. */
-export const VoteChoice = z.enum(["a", "b"]);
-export type VoteChoice = z.infer<typeof VoteChoice>;
-
-export interface PairResults {
-  votesA: number;
-  votesB: number;
-  total: number;
-  /** Whole-number percentages that always add up to 100 (or both 0 when there are no votes). */
-  percentA: number;
-  percentB: number;
-}
-
 /**
- * Turns raw vote counts into display-ready results.
+ * Turns raw vote counts (one per option, in position order) into display-ready results.
+ *
+ * Percentages are whole numbers that always add up to exactly 100 (or are all 0 when there are
+ * no votes), using the largest-remainder method so rounding never shows 33/33/33.
  * Rejects negative or fractional counts instead of silently showing nonsense.
  */
-export function computePairResults(votesA: number, votesB: number): PairResults {
-  for (const [name, value] of [
-    ["votesA", votesA],
-    ["votesB", votesB],
-  ] as const) {
+export interface OptionResult {
+  votes: number;
+  percent: number;
+}
+
+export interface PollResults {
+  total: number;
+  options: OptionResult[];
+}
+
+export function computePollResults(counts: readonly number[]): PollResults {
+  counts.forEach((value, i) => {
     if (!Number.isInteger(value) || value < 0) {
-      throw new RangeError(`${name} must be a non-negative integer, got ${value}`);
+      throw new RangeError(`counts[${i}] must be a non-negative integer, got ${value}`);
     }
-  }
+  });
 
-  const total = votesA + votesB;
+  const total = counts.reduce((sum, n) => sum + n, 0);
   if (total === 0) {
-    return { votesA, votesB, total, percentA: 0, percentB: 0 };
+    return { total, options: counts.map((votes) => ({ votes, percent: 0 })) };
   }
 
-  const percentA = Math.round((votesA / total) * 100);
-  return { votesA, votesB, total, percentA, percentB: 100 - percentA };
+  const exact = counts.map((votes) => (votes / total) * 100);
+  const percents = exact.map(Math.floor);
+  let remaining = 100 - percents.reduce((sum, n) => sum + n, 0);
+
+  // Hand out the leftover points to the largest fractional parts (ties: earlier option first).
+  const order = exact
+    .map((value, index) => ({ index, remainder: value - Math.floor(value) }))
+    .sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  for (const { index } of order) {
+    if (remaining === 0) break;
+    percents[index]! += 1;
+    remaining -= 1;
+  }
+
+  return {
+    total,
+    options: counts.map((votes, i) => ({ votes, percent: percents[i]! })),
+  };
 }

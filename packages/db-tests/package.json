@@ -1,0 +1,18 @@
+{
+  "name": "@this-or-this/db-tests",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Security tests for the database rules. Every test runs in a transaction that is rolled back.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:db": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  }
+}
