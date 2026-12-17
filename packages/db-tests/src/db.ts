@@ -126,6 +126,25 @@ export class Db {
     return { id, isAnonymous: anonymous };
   }
 
+  /** Makes `user` a moderator (as the database owner, the only way to do it). */
+  async makeAdmin(user: TestUser) {
+    await this.asAdmin();
+    await this.query("insert into private.admins (user_id) values ($1)", [user.id]);
+  }
+
+  /** Takes every real poll down for the rest of this (rolled-back) test, so only test polls count. */
+  async removeRealPolls() {
+    await this.asAdmin();
+    await this.query("update public.polls set status = 'removed' where status <> 'removed'");
+  }
+
+  /** A poll's moderation status, read as the database owner. */
+  async pollStatus(pollId: string): Promise<string> {
+    await this.asAdmin();
+    const res = await this.query<{ status: string }>("select status from public.polls where id = $1", [pollId]);
+    return res.rows[0]!.status;
+  }
+
   /** Creates a poll as `user` through the real create_poll() function. Returns the poll id. */
   async createPoll(
     user: TestUser,

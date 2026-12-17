@@ -11,7 +11,33 @@ export type Database = {
   }
   "public": {
           Tables: {
-            "poll_options": {
+            "blocks": {
+                  Row: {
+                    "blocked_id": string,"blocker_id": string,"created_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "blocked_id": string,"blocker_id"?: string,"created_at"?: string
+                  }
+                  Update: {
+                    "blocked_id"?: string,"blocker_id"?: string,"created_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "blocks_blocked_id_fkey"
+      columns: ["blocked_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "blocks_blocker_id_fkey"
+      columns: ["blocker_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"poll_options": {
                   Row: {
                     "id": string,"image_path": string | null,"label": string | null,"poll_id": string,"position": number,"vote_count": number
                   }
@@ -33,14 +59,14 @@ isOneToOne: false
                   ]
                 },"polls": {
                   Row: {
-                    "category": string | null,"created_at": string,"creator_id": string,"id": string,"status": Database["public"]['Enums']["poll_status"],"tags": (string)[],"title": string | null,"total_votes": number
+                    "category": string | null,"created_at": string,"creator_id": string,"id": string,"kept_at": string | null,"status": Database["public"]['Enums']["poll_status"],"tags": (string)[],"title": string | null,"total_votes": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "category"?: string | null,"created_at"?: string,"creator_id": string,"id"?: string,"status"?: Database["public"]['Enums']["poll_status"],"tags"?: (string)[],"title"?: string | null,"total_votes"?: number
+                    "category"?: string | null,"created_at"?: string,"creator_id": string,"id"?: string,"kept_at"?: string | null,"status"?: Database["public"]['Enums']["poll_status"],"tags"?: (string)[],"title"?: string | null,"total_votes"?: number
                   }
                   Update: {
-                    "category"?: string | null,"created_at"?: string,"creator_id"?: string,"id"?: string,"status"?: Database["public"]['Enums']["poll_status"],"tags"?: (string)[],"title"?: string | null,"total_votes"?: number
+                    "category"?: string | null,"created_at"?: string,"creator_id"?: string,"id"?: string,"kept_at"?: string | null,"status"?: Database["public"]['Enums']["poll_status"],"tags"?: (string)[],"title"?: string | null,"total_votes"?: number
                   }
                   Relationships: [
                     {
@@ -64,6 +90,32 @@ isOneToOne: false
                   }
                   Relationships: [
                     
+                  ]
+                },"reports": {
+                  Row: {
+                    "created_at": string,"note": string | null,"poll_id": string,"reason": Database["public"]['Enums']["report_reason"],"reporter_id": string,"resolved_at": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"note"?: string | null,"poll_id": string,"reason": Database["public"]['Enums']["report_reason"],"reporter_id": string,"resolved_at"?: string | null
+                  }
+                  Update: {
+                    "created_at"?: string,"note"?: string | null,"poll_id"?: string,"reason"?: Database["public"]['Enums']["report_reason"],"reporter_id"?: string,"resolved_at"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "reports_poll_id_fkey"
+      columns: ["poll_id"]
+isOneToOne: false
+      referencedRelation: "polls"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "reports_reporter_id_fkey"
+      columns: ["reporter_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
                   ]
                 },"votes": {
                   Row: {
@@ -103,8 +155,25 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "create_poll":
+            "admin_ban_user":
+{ Args: { "p_user_id": string }; Returns: undefined
+                           },
+"admin_keep_poll":
+{ Args: { "p_poll_id": string }; Returns: undefined
+                           },
+"admin_remove_poll":
+{ Args: { "p_poll_id": string }; Returns: undefined
+                           },
+"admin_review_queue":
+{ Args: { "p_limit"?: number }; Returns: {
+              "created_at": string,"creator_banned": boolean,"creator_id": string,"kept_at": string,"last_reported_at": string,"notes": (string)[],"open_reports": number,"poll_id": string,"reasons": Json,"status": Database["public"]['Enums']["poll_status"],"title": string,"total_votes": number
+            }[]
+                           },
+"create_poll":
 { Args: { "p_category"?: string,"p_options": Json,"p_tags"?: (string)[],"p_title"?: string }; Returns: string
+                           },
+"is_admin":
+{ Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "my_polls":
 { Args: { "p_limit"?: number }; Returns: {
@@ -118,10 +187,13 @@ isOneToOne: false
 { Args: { "p_poll_id": string }; Returns: {
               "option_id": string,"position": number,"vote_count": number
             }[]
+                           },
+"report_poll":
+{ Args: { "p_note"?: string,"p_poll_id": string,"p_reason": Database["public"]['Enums']["report_reason"] }; Returns: undefined
                            }
           }
           Enums: {
-            "poll_status": "active"|"hidden"|"removed"
+            "poll_status": "active"|"hidden"|"removed","report_reason": "spam"|"sexual"|"violent"|"hateful"|"other"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -237,7 +309,7 @@ export type CompositeTypes<
 export const Constants = {
   "public": {
           Enums: {
-            "poll_status": ["active", "hidden", "removed"]
+            "poll_status": ["active", "hidden", "removed"],"report_reason": ["spam", "sexual", "violent", "hateful", "other"]
           }
         }
 } as const
