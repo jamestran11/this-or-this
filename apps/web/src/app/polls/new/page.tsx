@@ -8,8 +8,8 @@ export const metadata: Metadata = { title: "New poll · ThisOrThis" };
 
 export default function NewPollPage() {
   return (
-    <main className="flex flex-1 justify-center p-6">
-      <Suspense fallback={<p className="text-sm text-muted-foreground">Loading…</p>}>
+    <main className="mx-auto flex w-full max-w-5xl flex-1 px-4 pt-2 pb-10 sm:px-6">
+      <Suspense fallback={<p className="text-sm font-medium">Loading…</p>}>
         <NewPollContent />
       </Suspense>
     </main>

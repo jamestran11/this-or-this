@@ -18,7 +18,7 @@ export function SignInForm({ next, isGuest }: { next: string; isGuest: boolean }
     <Card className="w-full max-w-sm">
       <CardHeader>
         <CardTitle>
-          <h1 className="text-xl">
+          <h1 className="text-2xl">
             {state.step === "code" ? "Check your email" : isGuest ? "Create your account" : "Sign in"}
           </h1>
         </CardTitle>
@@ -57,7 +57,7 @@ export function SignInForm({ next, isGuest }: { next: string; isGuest: boolean }
                 />
               </div>
               <FormMessages state={state} />
-              <Button type="submit" name="intent" value="send" disabled={pending}>
+              <Button type="submit" name="intent" value="send" size="lg" disabled={pending}>
                 {pending ? "Sending…" : "Send code"}
               </Button>
             </>
@@ -66,7 +66,7 @@ export function SignInForm({ next, isGuest }: { next: string; isGuest: boolean }
               <input type="hidden" name="email" value={state.email} />
               <input type="hidden" name="mode" value={state.mode} />
               {state.guestVotesNotCarried && (
-                <p className="rounded-md bg-muted p-3 text-sm text-muted-foreground">
+                <p className="rounded-lg border-2 border-foreground bg-muted p-3 text-sm font-medium">
                   This email already has an account. Signing in will switch to it; votes you made as a guest on this
                   device won&apos;t move over.
                 </p>
@@ -86,13 +86,13 @@ export function SignInForm({ next, isGuest }: { next: string; isGuest: boolean }
                 >
                   <InputOTPGroup>
                     {Array.from({ length: OTP_LENGTH }, (_, i) => (
-                      <InputOTPSlot key={i} index={i} className="size-9 text-base" />
+                      <InputOTPSlot key={i} index={i} className="size-9 text-lg font-bold" />
                     ))}
                   </InputOTPGroup>
                 </InputOTP>
               </div>
               <FormMessages state={state} />
-              <Button type="submit" name="intent" value="verify" disabled={pending}>
+              <Button type="submit" name="intent" value="verify" size="lg" disabled={pending}>
                 {pending ? "Checking…" : "Continue"}
               </Button>
               <div className="flex justify-between">
@@ -115,7 +115,7 @@ function FormMessages({ state }: { state: SignInState }) {
   return (
     <>
       {state.error && (
-        <p id="form-error" role="alert" className="text-sm text-destructive">
+        <p id="form-error" role="alert" className="text-sm font-medium text-destructive">
           {state.error}
         </p>
       )}

@@ -10,8 +10,9 @@ export const metadata: Metadata = { title: "Sign in · ThisOrThis" };
 
 export default function SignInPage({ searchParams }: PageProps<"/sign-in">) {
   return (
-    <main className="flex flex-1 items-center justify-center p-6">
-      <Suspense fallback={<p className="text-sm text-muted-foreground">Loading…</p>}>
+    // Near the top on phones (where the keyboard covers the lower half), centered on big screens.
+    <main className="flex flex-1 items-start justify-center px-4 pt-6 pb-10 sm:items-center sm:px-6 sm:pb-24">
+      <Suspense fallback={<p className="text-sm font-medium">Loading…</p>}>
         <SignInContent searchParams={searchParams} />
       </Suspense>
     </main>
