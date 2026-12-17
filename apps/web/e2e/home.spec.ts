@@ -46,7 +46,12 @@ test("report form asks for a reason and can be cancelled", async ({ page }, test
   await expect(voter.or(page.getByTestId("no-polls"))).toBeVisible({ timeout: 10_000 });
   test.skip(!(await voter.isVisible()), "No polls to report right now");
 
-  await page.getByRole("button", { name: "Report this poll" }).click();
+  // The poll's menu offers reporting and hiding the person's polls (hiding isn't clicked here:
+  // it would write to the live database).
+  await page.getByRole("button", { name: "More options for this poll" }).click();
+  await expect(page.getByRole("menuitem", { name: "Hide polls from this person" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("poll-menu.png") });
+  await page.getByRole("menuitem", { name: "Report poll" }).click();
   const panel = page.getByTestId("report-panel");
   await expect(panel).toBeVisible();
   await expect(page.getByTestId("vote-option")).toHaveCount(0);

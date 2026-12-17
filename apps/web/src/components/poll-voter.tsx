@@ -9,15 +9,16 @@ import {
   type ReportInput,
   type Result,
 } from "@this-or-this/shared";
-import { ArrowRightIcon, FlagIcon } from "lucide-react";
+import { ArrowRightIcon, EllipsisIcon, EyeOffIcon, FlagIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
-import { reportAction } from "@/app/actions/moderation";
+import { blockAction, reportAction, unblockAction } from "@/app/actions/moderation";
 import { voteAction } from "@/app/actions/voting";
 import { OptionCard, PollCardGrid, UNTITLED } from "@/components/poll-cards";
 import { ReportPanel } from "@/components/report-panel";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { createClient } from "@/lib/supabase/client";
 import { announceVote } from "@/lib/vote-events";
 import { cn } from "cn";
@@ -69,10 +70,13 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
   const [kind, setKind] = useState(viewerKind);
   /** The report form is open (it replaces the poll's options). */
   const [reporting, setReporting] = useState(false);
-  /** Single-poll page: this poll was just reported, so it's no longer shown. */
-  const [reported, setReported] = useState(false);
-  /** A short confirmation shown above the poll, e.g. after reporting the previous one. */
-  const [notice, setNotice] = useState<string | null>(null);
+  /** Single-poll page: this poll was just reported or its creator hidden, so it's no longer shown. */
+  const [gone, setGone] = useState(false);
+  /**
+   * A short confirmation shown above the poll, e.g. after reporting the previous one.
+   * `undoBlock`: the person just hidden, for the Undo button.
+   */
+  const [notice, setNotice] = useState<{ text: string; undoBlock?: string } | null>(null);
   /** The poll to show after `afterPollId`, loaded in the background (null: nothing left). */
   const prefetchRef = useRef<{ afterPollId: string; poll: PollView | null } | null>(null);
 
@@ -180,21 +184,58 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
         setError(result.error);
         return;
       }
-      setReporting(false);
       if (newSession) router.refresh();
       const thanks = result.value.alreadyReported
         ? "You'd already reported that poll. Moderators will take a look."
         : "Thanks for reporting. Moderators will take a look.";
-      if (mode === "feed") {
-        // Move on, and don't serve the reported poll again in this visit.
-        const next = rememberSkip(skipped, pollId);
-        setSkipped(next);
-        loadNext(next);
-      } else {
-        setReported(true);
-      }
-      setNotice(thanks);
+      moveOn(pollId);
+      setNotice({ text: thanks });
     });
+  }
+
+  /** Hides every poll by this poll's creator from the viewer, and moves on. */
+  function hideCreator() {
+    if (!poll) return;
+    const { id: pollId, creatorId } = poll;
+    setError(null);
+    setNotice(null);
+    startTransition(async () => {
+      const { result, newSession } = await runWithSession(() => blockAction(creatorId));
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      if (newSession) router.refresh();
+      // The poll loaded in the background may be by the same person: load a fresh one instead.
+      if (prefetchRef.current?.poll?.creatorId === creatorId) prefetchRef.current = null;
+      moveOn(pollId);
+      setNotice({ text: "You won't see polls from this person anymore.", undoBlock: creatorId });
+    });
+  }
+
+  function undoHide(creatorId: string) {
+    setError(null);
+    startTransition(async () => {
+      const result = await unblockAction(creatorId);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setNotice({ text: "Undone. Their polls can show up again." });
+    });
+  }
+
+  /** After reporting or hiding: the feed moves to the next poll; a poll page shows only the notice. */
+  function moveOn(pollId: string) {
+    setReporting(false);
+    if (mode === "feed") {
+      // Don't serve this poll again in this visit.
+      const next = rememberSkip(skipped, pollId);
+      setSkipped(next);
+      loadNext(next);
+    } else {
+      setGone(true);
+    }
   }
 
   function showPoll(next: PollView | null) {
@@ -239,14 +280,28 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
   }
 
   const noticeLine = notice && (
-    <p role="status" className="rounded-xl border-2 border-foreground bg-card p-3 text-sm font-medium" data-testid="notice">
-      {notice}
-    </p>
+    <div
+      role="status"
+      className="flex items-center gap-3 rounded-xl border-2 border-foreground bg-card p-3 text-left text-sm font-medium"
+      data-testid="notice"
+    >
+      <p className="flex-1">{notice.text}</p>
+      {notice.undoBlock && (
+        <Button size="sm" variant="outline" onClick={() => undoHide(notice.undoBlock!)} disabled={pending}>
+          Undo
+        </Button>
+      )}
+    </div>
   );
 
-  if (reported) {
+  if (gone) {
     return (
-      <section className="flex flex-col items-center gap-5 py-16 text-center" data-testid="poll-reported">
+      <section className="flex flex-col items-center gap-5 py-16 text-center" data-testid="poll-gone">
+        {error && (
+          <p role="alert" className="text-sm font-medium text-destructive">
+            {error}
+          </p>
+        )}
         {noticeLine}
         <Link href="/" className={buttonVariants({ size: "lg" })}>
           More polls
@@ -304,17 +359,26 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
             {poll.title ?? UNTITLED}
           </h1>
           {canReport && !reporting && (
-            <Button
-              variant="ghost"
-              size="icon-lg"
-              className="mt-0.5"
-              aria-label="Report this poll"
-              title="Report this poll"
-              onClick={openReport}
-              disabled={pending}
-            >
-              <FlagIcon />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label="More options for this poll"
+                title="More options"
+                className={cn(buttonVariants({ variant: "ghost", size: "icon-lg" }), "mt-0.5")}
+                disabled={pending}
+              >
+                <EllipsisIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuItem className="py-2" onClick={openReport}>
+                  <FlagIcon />
+                  Report poll
+                </DropdownMenuItem>
+                <DropdownMenuItem className="py-2" onClick={hideCreator}>
+                  <EyeOffIcon />
+                  Hide polls from this person
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
       </div>

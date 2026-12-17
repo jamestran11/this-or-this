@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  blockUser,
   castVote,
   countMyVotesSince,
   createPoll,
@@ -11,6 +12,7 @@ import {
   MAX_SKIPPED_POLLS,
   rememberSkip,
   reportPoll,
+  unblockUser,
   uploadPollImage,
   type Client,
 } from "./api";
@@ -38,6 +40,7 @@ function fakeClient(overrides: {
     eq: () => query,
     order: () => query,
     insert,
+    delete: () => ({ eq: async () => ({ data: null, error: null }) }),
     maybeSingle: overrides.maybeSingle ?? (async () => ({ data: overrides.pollRow ?? null, error: null })),
   };
   const client = {
@@ -322,6 +325,40 @@ describe("reportPoll", () => {
       rpc: dbError("23503", 'insert or update on table "reports" violates foreign key constraint "reports_reporter_id_fkey"'),
     });
     expect(await reportPoll(client, { pollId: POLL, reason: "spam" })).toMatchObject({ ok: false, code: "account_missing" });
+  });
+});
+
+describe("blockUser / unblockUser", () => {
+  const OTHER = "2e3d4c5b-6a7f-4b8c-9d0e-1f2a3b4c5d6e";
+
+  it("blocks by inserting only the blocked id (the database fills in who's blocking)", async () => {
+    const { client, insert } = fakeClient({});
+    expect(await blockUser(client, OTHER)).toEqual({ ok: true, value: null });
+    expect(insert).toHaveBeenCalledWith({ blocked_id: OTHER });
+  });
+
+  it("treats blocking twice, or an account that's gone, as done", async () => {
+    for (const error of [
+      { code: "23505", message: "duplicate key" },
+      { code: "23503", message: 'violates foreign key constraint "blocks_blocked_id_fkey"' },
+    ]) {
+      const { client } = fakeClient({ insert: async () => ({ data: null, error }) });
+      expect(await blockUser(client, OTHER)).toEqual({ ok: true, value: null });
+    }
+  });
+
+  it("explains refusals and flags a deleted account", async () => {
+    const self = fakeClient({ insert: async () => ({ data: null, error: { code: "23514", message: "blocks_not_self" } }) });
+    expect(await blockUser(self.client, OTHER)).toEqual({ ok: false, error: "You can't hide your own polls." });
+    const gone = fakeClient({
+      insert: async () => ({ data: null, error: { code: "23503", message: 'violates foreign key constraint "blocks_blocker_id_fkey"' } }),
+    });
+    expect(await blockUser(gone.client, OTHER)).toMatchObject({ ok: false, code: "account_missing" });
+  });
+
+  it("unblocks", async () => {
+    const { client } = fakeClient({});
+    expect(await unblockUser(client, OTHER)).toEqual({ ok: true, value: null });
   });
 });
 

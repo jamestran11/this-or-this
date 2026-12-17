@@ -1,6 +1,7 @@
 "use server";
 
-import { reportPoll, type ReportInput, type Result } from "@this-or-this/shared";
+import { blockUser, reportPoll, unblockUser, type ReportInput, type Result } from "@this-or-this/shared";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
 /*
@@ -11,4 +12,19 @@ import { createClient } from "@/lib/supabase/server";
 export async function reportAction(input: ReportInput): Promise<Result<{ alreadyReported: boolean }>> {
   const supabase = await createClient();
   return reportPoll(supabase, input);
+}
+
+const Id = z.uuid();
+const BAD_INPUT = "Something went wrong. Please reload the page.";
+
+/** Hide every poll by this person from the signed-in user. */
+export async function blockAction(userId: string): Promise<Result<null>> {
+  if (!Id.safeParse(userId).success) return { ok: false, error: BAD_INPUT };
+  return blockUser(await createClient(), userId);
+}
+
+/** Undo blockAction. */
+export async function unblockAction(userId: string): Promise<Result<null>> {
+  if (!Id.safeParse(userId).success) return { ok: false, error: BAD_INPUT };
+  return unblockUser(await createClient(), userId);
 }

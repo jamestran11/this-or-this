@@ -311,6 +311,30 @@ export async function reportPoll(client: Client, input: ReportInput): Promise<Re
   return fail("Couldn't send the report. Check your connection and try again.");
 }
 
+/**
+ * Hides every poll by `userId` from the signed-in user (and their images, results and votes).
+ * Needs a session. Blocking someone twice isn't an error.
+ */
+export async function blockUser(client: Client, userId: string): Promise<Result<null>> {
+  const { error } = await client.from("blocks").insert({ blocked_id: userId });
+  if (!error || error.code === "23505") return ok(null); // 23505: already blocked
+  if (error.code === "23514") return fail("You can't hide your own polls.");
+  if (error.code === "23503") {
+    if (error.message.includes("blocks_blocker_id_fkey")) {
+      return fail("Your account no longer exists. Please sign in again.", "account_missing");
+    }
+    return ok(null); // that account is gone, so there's nothing left to hide
+  }
+  return fail("Couldn't hide this person's polls. Check your connection and try again.");
+}
+
+/** Shows `userId`'s polls to the signed-in user again (undoes blockUser). */
+export async function unblockUser(client: Client, userId: string): Promise<Result<null>> {
+  const { error } = await client.from("blocks").delete().eq("blocked_id", userId);
+  if (error) return fail("Couldn't undo that. Check your connection and try again.");
+  return ok(null);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Reading polls
 // ---------------------------------------------------------------------------------------------
