@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  getNextPoll,
   rememberSkip,
   type OptionResultView,
   type PollOptionView,
@@ -10,8 +11,8 @@ import {
 import { ArrowRightIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useRef, useState, useTransition } from "react";
-import { nextPollAction, voteAction } from "@/app/actions/voting";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { voteAction } from "@/app/actions/voting";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 import { announceVote } from "@/lib/vote-events";
@@ -62,6 +63,13 @@ const GRID: Record<number, string> = {
   4: "grid-cols-2 grid-rows-[repeat(2,minmax(11rem,1fr))] md:grid-cols-4 md:grid-rows-1",
 };
 
+/**
+ * The browser's Supabase client, made on first use: only call this from event handlers and
+ * effects, which run in the browser (this component also renders once on the server).
+ * @supabase/ssr hands out one shared client per page, so calling it again is cheap.
+ */
+const getSupabase = () => createClient();
+
 export function PollVoter({ mode, initialPoll, initialVote, initialResults, viewerId, viewerKind }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -75,8 +83,33 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
   const [skipped, setSkipped] = useState<string[]>([]);
   const [userId, setUserId] = useState(viewerId);
   const [kind, setKind] = useState(viewerKind);
-  // Created on first use, in the browser (this component also renders once on the server).
-  const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
+  /** The poll to show after `afterPollId`, loaded in the background (null: nothing left). */
+  const prefetchRef = useRef<{ afterPollId: string; poll: PollView | null } | null>(null);
+
+  /*
+   * While the viewer looks at a poll, load the next one and its pictures, so Next and Skip
+   * switch instantly. The next poll doesn't depend on whether this one is voted or skipped: the
+   * database never offers polls you voted on, and this poll counts as skipped here.
+   * This calls Supabase from the browser rather than through a server action: Next.js runs a
+   * page's server actions one at a time, so a background action would hold up the vote.
+   */
+  useEffect(() => {
+    if (mode !== "feed" || !poll) return;
+    const afterPollId = poll.id;
+    let cancelled = false;
+    prefetchRef.current = null;
+    void getNextPoll(getSupabase(), rememberSkip(skipped, afterPollId)).then((result) => {
+      // Skip failures (the normal load runs instead) and the current poll coming back around.
+      if (cancelled || !result.ok || result.value?.id === afterPollId) return;
+      prefetchRef.current = { afterPollId, poll: result.value };
+      for (const option of result.value?.options ?? []) {
+        if (option.imageUrl) new Image().src = option.imageUrl; // the browser caches it
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, poll, skipped]);
 
   /**
    * Makes sure there's a session to vote with. Visitors get a guest (anonymous) account on their
@@ -85,8 +118,7 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
    */
   async function ensureSession(): Promise<{ ok: true; created: boolean } | { ok: false; error: string }> {
     if (userId) return { ok: true, created: false };
-    const supabase = (supabaseRef.current ??= createClient());
-    const { data, error } = await supabase.auth.signInAnonymously();
+    const { data, error } = await getSupabase().auth.signInAnonymously();
     if (error || !data.user) {
       return {
         ok: false,
@@ -129,18 +161,29 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
     });
   }
 
+  function showPoll(next: PollView | null) {
+    setPoll(next);
+    setVote({ status: "open" });
+    setResults(null);
+    window.scrollTo({ top: 0 });
+  }
+
   function loadNext(skip: string[]) {
     setError(null);
+    const prefetched = prefetchRef.current;
+    if (poll && prefetched?.afterPollId === poll.id) {
+      prefetchRef.current = null;
+      showPoll(prefetched.poll);
+      return;
+    }
+    // Not loaded yet (or that failed): load it now.
     startTransition(async () => {
-      const result = await nextPollAction(skip);
+      const result = await getNextPoll(getSupabase(), skip);
       if (!result.ok) {
         setError(result.error);
         return;
       }
-      setPoll(result.value);
-      setVote({ status: "open" });
-      setResults(null);
-      window.scrollTo({ top: 0 });
+      showPoll(result.value);
     });
   }
 
