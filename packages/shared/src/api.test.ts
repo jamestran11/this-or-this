@@ -10,6 +10,7 @@ import {
   getPoll,
   MAX_SKIPPED_POLLS,
   rememberSkip,
+  reportPoll,
   uploadPollImage,
   type Client,
 } from "./api";
@@ -274,6 +275,53 @@ describe("countMyVotesSince", () => {
     expect(await countMyVotesSince(noSession.client, new Date())).toEqual({ ok: true, value: 0 });
     const broken = countClient({ count: null, error: { code: "08006", message: "connection failure" } });
     expect((await countMyVotesSince(broken.client, new Date())).ok).toBe(false);
+  });
+});
+
+describe("reportPoll", () => {
+  const POLL = "1d2c3b4a-5f6e-4a7b-8c9d-0e1f2a3b4c5d";
+  const dbError = (code: string, message: string) => async () => ({ data: null, error: { code, message } });
+
+  it("sends the trimmed report", async () => {
+    const { client, rpc } = fakeClient({ rpc: async () => ({ data: null, error: null }) });
+    expect(await reportPoll(client, { pollId: POLL, reason: "spam", note: "  ad  " })).toEqual({
+      ok: true,
+      value: { alreadyReported: false },
+    });
+    expect(rpc).toHaveBeenCalledWith("report_poll", { p_poll_id: POLL, p_reason: "spam", p_note: "ad" });
+  });
+
+  it("checks the input before calling the database", async () => {
+    const { client, rpc } = fakeClient({});
+    expect(await reportPoll(client, { pollId: POLL, reason: "boring" as never })).toEqual({ ok: false, error: "Pick a reason." });
+    expect((await reportPoll(client, { pollId: "nope", reason: "spam" })).ok).toBe(false);
+    expect((await reportPoll(client, { pollId: POLL, reason: "other", note: "x".repeat(501) })).ok).toBe(false);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("treats a second report as done", async () => {
+    const { client } = fakeClient({ rpc: dbError("23505", "You already reported this poll") });
+    expect(await reportPoll(client, { pollId: POLL, reason: "spam" })).toEqual({ ok: true, value: { alreadyReported: true } });
+  });
+
+  it("explains refusals", async () => {
+    const cases: Array<[string, string, string]> = [
+      ["42501", "You can't report your own poll", "You can't report your own poll."],
+      ["P0001", "Daily limit reached: you can report up to 20 polls per day", "Daily limit reached: you can report up to 20 polls per day."],
+      ["P0002", "Poll not found", "This poll isn't available anymore."],
+      ["42501", "permission denied for function report_poll", "Couldn't send the report. Please reload the page."],
+    ];
+    for (const [code, message, expected] of cases) {
+      const { client } = fakeClient({ rpc: dbError(code, message) });
+      expect(await reportPoll(client, { pollId: POLL, reason: "spam" })).toEqual({ ok: false, error: expected });
+    }
+  });
+
+  it("flags a deleted account so apps can recover", async () => {
+    const { client } = fakeClient({
+      rpc: dbError("23503", 'insert or update on table "reports" violates foreign key constraint "reports_reporter_id_fkey"'),
+    });
+    expect(await reportPoll(client, { pollId: POLL, reason: "spam" })).toMatchObject({ ok: false, code: "account_missing" });
   });
 });
 

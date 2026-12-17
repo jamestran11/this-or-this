@@ -7,6 +7,7 @@ import {
   POLL_IMAGES_BUCKET,
   pollImagePath,
 } from "./images";
+import { ReportInput as ReportInputSchema, type ReportInput } from "./moderation";
 import { CreatePollInput } from "./poll";
 import { computePollResults } from "./vote";
 
@@ -281,6 +282,33 @@ export async function getMyPolls(client: Client, limit = 50): Promise<Result<MyP
       createdAt: p.created_at,
     })),
   );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Moderation
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Reports a poll to the moderators. Needs a session (apps create a guest session first if
+ * there's none). Reporting the same poll twice isn't an error: the result says `alreadyReported`.
+ */
+export async function reportPoll(client: Client, input: ReportInput): Promise<Result<{ alreadyReported: boolean }>> {
+  const parsed = ReportInputSchema.safeParse(input);
+  if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Check the report and try again.");
+  const { pollId, reason, note } = parsed.data;
+
+  const { error } = await client.rpc("report_poll", { p_poll_id: pollId, p_reason: reason, p_note: note });
+  if (!error) return ok({ alreadyReported: false });
+  if (error.code === "23505") return ok({ alreadyReported: true }); // one report per person per poll
+  if (error.code === "23503" && error.message.includes("reports_reporter_id_fkey")) {
+    return fail("Your account no longer exists. Please sign in again.", "account_missing");
+  }
+  if (error.code === "P0002") return fail("This poll isn't available anymore.");
+  // Postgres's own permission errors (no session at all) aren't worded for people.
+  if (error.message.startsWith("permission denied")) return fail("Couldn't send the report. Please reload the page.");
+  // report_poll() raises these codes with messages written for people.
+  if (error.code === "42501" || error.code === "P0001" || error.code === "22023") return fail(error.message + ".");
+  return fail("Couldn't send the report. Check your connection and try again.");
 }
 
 // ---------------------------------------------------------------------------------------------

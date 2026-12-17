@@ -37,3 +37,31 @@ test("home page shows a poll to vote on, or says there are none", async ({ page 
 
   await page.screenshot({ path: testInfo.outputPath("home.png"), fullPage: true });
 });
+
+// Sending a report isn't automated (it would write to the live database); the rules are covered
+// by packages/db-tests. This checks the form opens, asks for a reason, and closes again.
+test("report form asks for a reason and can be cancelled", async ({ page }, testInfo) => {
+  await page.goto("/");
+  const voter = page.getByTestId("poll-voter");
+  await expect(voter.or(page.getByTestId("no-polls"))).toBeVisible({ timeout: 10_000 });
+  test.skip(!(await voter.isVisible()), "No polls to report right now");
+
+  await page.getByRole("button", { name: "Report this poll" }).click();
+  const panel = page.getByTestId("report-panel");
+  await expect(panel).toBeVisible();
+  await expect(page.getByTestId("vote-option")).toHaveCount(0);
+  await expect(panel.getByRole("radio")).toHaveCount(5);
+  await page.screenshot({ path: testInfo.outputPath("report-form.png"), fullPage: true });
+
+  // No reason picked: the form says so instead of sending.
+  await panel.getByRole("button", { name: "Send report" }).click();
+  await expect(panel.getByRole("alert")).toHaveText("Pick a reason.");
+  await panel.getByRole("radio", { name: "Spam or scam" }).check();
+  await expect(panel.getByRole("radio", { name: "Spam or scam" })).toBeChecked();
+
+  await panel.getByRole("button", { name: "Cancel" }).click();
+  await expect(panel).toHaveCount(0);
+  expect(await page.getByTestId("vote-option").count()).toBeGreaterThanOrEqual(2);
+  // Opening the form didn't create a guest account.
+  await expect(page.getByTestId("account-menu")).toHaveAttribute("data-viewer", "none");
+});

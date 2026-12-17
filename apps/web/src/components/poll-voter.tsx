@@ -6,13 +6,17 @@ import {
   type PollOptionView,
   type PollResultsView,
   type PollView,
+  type ReportInput,
+  type Result,
 } from "@this-or-this/shared";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowRightIcon, FlagIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
+import { reportAction } from "@/app/actions/moderation";
 import { voteAction } from "@/app/actions/voting";
 import { OptionCard, PollCardGrid, UNTITLED } from "@/components/poll-cards";
+import { ReportPanel } from "@/components/report-panel";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 import { announceVote } from "@/lib/vote-events";
@@ -63,6 +67,12 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
   const [skipped, setSkipped] = useState<string[]>([]);
   const [userId, setUserId] = useState(viewerId);
   const [kind, setKind] = useState(viewerKind);
+  /** The report form is open (it replaces the poll's options). */
+  const [reporting, setReporting] = useState(false);
+  /** Single-poll page: this poll was just reported, so it's no longer shown. */
+  const [reported, setReported] = useState(false);
+  /** A short confirmation shown above the poll, e.g. after reporting the previous one. */
+  const [notice, setNotice] = useState<string | null>(null);
   /** The poll to show after `afterPollId`, loaded in the background (null: nothing left). */
   const prefetchRef = useRef<{ afterPollId: string; poll: PollView | null } | null>(null);
 
@@ -117,28 +127,32 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
     return { ok: true, created: true };
   }
 
+  /**
+   * Runs `action` (a vote or a report) with a session, starting a guest session if needed.
+   * `newSession` says a guest session was started, so the header needs refreshing.
+   */
+  async function runWithSession<T>(action: () => Promise<Result<T>>): Promise<{ result: Result<T>; newSession: boolean }> {
+    let session = await ensureSession();
+    if (!session.ok) return { result: { ok: false, error: session.error }, newSession: false };
+    let result = await action();
+    if (!result.ok && result.code === "account_missing" && kind !== "member") {
+      // The guest account behind this login was deleted (its login stays valid for up to an
+      // hour). Drop it, start a new guest session, and try again, once.
+      await getSupabase().auth.signOut({ scope: "local" });
+      session = await startGuestSession();
+      if (!session.ok) return { result: { ok: false, error: session.error }, newSession: false };
+      result = await action();
+    }
+    return { result, newSession: session.created };
+  }
+
   function castVote(option: PollOptionView) {
     if (!poll || vote.status !== "open") return;
     const pollId = poll.id;
     setError(null);
+    setNotice(null);
     startTransition(async () => {
-      let session = await ensureSession();
-      if (!session.ok) {
-        setError(session.error);
-        return;
-      }
-      let result = await voteAction(pollId, option.id);
-      if (!result.ok && result.code === "account_missing" && kind !== "member") {
-        // The guest account behind this login was deleted (its login stays valid for up to an
-        // hour). Drop it, start a new guest session, and vote again, once.
-        await getSupabase().auth.signOut({ scope: "local" });
-        session = await startGuestSession();
-        if (!session.ok) {
-          setError(session.error);
-          return;
-        }
-        result = await voteAction(pollId, option.id);
-      }
+      const { result, newSession } = await runWithSession(() => voteAction(pollId, option.id));
       if (!result.ok) {
         setError(result.error);
         return;
@@ -151,8 +165,35 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
       setResults(result.value.results);
       // A new guest session changes the header (guest status): re-render server parts. That also
       // re-counts "votes today"; otherwise tell the counter directly.
-      if (session.created) router.refresh();
+      if (newSession) router.refresh();
       else if (!result.value.alreadyVoted) announceVote();
+    });
+  }
+
+  function sendReport(input: ReportInput) {
+    if (!poll) return;
+    const pollId = poll.id;
+    setError(null);
+    startTransition(async () => {
+      const { result, newSession } = await runWithSession(() => reportAction(input));
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setReporting(false);
+      if (newSession) router.refresh();
+      const thanks = result.value.alreadyReported
+        ? "You'd already reported that poll. Moderators will take a look."
+        : "Thanks for reporting. Moderators will take a look.";
+      if (mode === "feed") {
+        // Move on, and don't serve the reported poll again in this visit.
+        const next = rememberSkip(skipped, pollId);
+        setSkipped(next);
+        loadNext(next);
+      } else {
+        setReported(true);
+      }
+      setNotice(thanks);
     });
   }
 
@@ -160,6 +201,7 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
     setPoll(next);
     setVote({ status: "open" });
     setResults(null);
+    setReporting(false);
     window.scrollTo({ top: 0 });
   }
 
@@ -186,12 +228,38 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
     if (!poll) return;
     const next = rememberSkip(skipped, poll.id);
     setSkipped(next);
+    setNotice(null);
     loadNext(next);
+  }
+
+  function openReport() {
+    setError(null);
+    setNotice(null);
+    setReporting(true);
+  }
+
+  const noticeLine = notice && (
+    <p role="status" className="rounded-xl border-2 border-foreground bg-card p-3 text-sm font-medium" data-testid="notice">
+      {notice}
+    </p>
+  );
+
+  if (reported) {
+    return (
+      <section className="flex flex-col items-center gap-5 py-16 text-center" data-testid="poll-reported">
+        {noticeLine}
+        <Link href="/" className={buttonVariants({ size: "lg" })}>
+          More polls
+          <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
+        </Link>
+      </section>
+    );
   }
 
   if (!poll) {
     return (
       <section className="flex flex-col items-center gap-5 py-16 text-center" data-testid="no-polls">
+        {noticeLine}
         <h1 className="text-4xl font-extrabold tracking-tight">You&apos;re all caught up</h1>
         <p className="text-base">There are no more polls to vote on right now. Make one for others!</p>
         <Link href="/polls/new" className={buttonVariants({ size: "lg" })}>
@@ -220,98 +288,132 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
         : "Against the crowd. Respect."
       : null;
 
+  const canReport = !isOwnPoll && poll.status === "active";
+
   return (
     <section className="flex flex-1 flex-col gap-4" data-testid="poll-voter" data-poll-id={poll.id}>
+      {noticeLine}
       <div className="flex flex-col gap-2">
-        {kind === "none" && canVote && (
+        {kind === "none" && canVote && !reporting && (
           <p className="text-sm font-medium" data-testid="first-visit">
             Pick one. See if the crowd agrees. No account needed.
           </p>
         )}
-        <h1 className="text-3xl leading-tight font-extrabold tracking-tight text-balance sm:text-4xl">
-          {poll.title ?? UNTITLED}
-        </h1>
-      </div>
-      {poll.status !== "active" && (
-        <p role="status" className="rounded-xl border-2 border-foreground bg-card p-3 text-sm font-medium">
-          This poll has been hidden by moderators. Only you can see it.
-        </p>
-      )}
-      {isOwnPoll && (
-        <p role="status" className="rounded-xl border-2 border-foreground bg-card p-3 text-sm font-medium">
-          This is your poll. You can&apos;t vote on it, but you can watch the results.
-        </p>
-      )}
-
-      <PollCardGrid count={poll.options.length} showVs={!voted} className="flex-1 md:min-h-[26rem] md:gap-6">
-        {poll.options.map((option, index) => (
-          <li key={option.id} className="flex min-h-0">
-            <OptionCard
-              option={option}
-              index={index}
-              chosen={voted && vote.optionId === option.id}
-              voted={voted}
-              crowdPick={topPercent !== null && resultFor(option.id)?.percent === topPercent}
-              result={resultFor(option.id)}
-              disabled={!canVote || pending}
-              onVote={() => castVote(option)}
-            />
-          </li>
-        ))}
-      </PollCardGrid>
-
-      <div className="flex flex-col gap-3" aria-live="polite">
-        {error && (
-          <p role="alert" className="text-sm font-medium text-destructive">
-            {error}
-          </p>
-        )}
-        {(results || voted) && (
-          <p className="text-base" data-testid="results-total">
-            {verdict && <strong className="font-bold">{verdict} </strong>}
-            {vote.status === "voted" && vote.alreadyVoted && <strong className="font-bold">You&apos;d already voted on this poll. </strong>}
-            {results && (results.total === 0 ? "No votes yet." : `${results.total.toLocaleString("en")} ${results.total === 1 ? "vote" : "votes"}.`)}
-            {voted && kind !== "member" && (
-              <>
-                {" "}
-                <Link
-                  href={`/sign-in?next=${encodeURIComponent(pathname)}`}
-                  className="font-bold underline underline-offset-4"
-                  data-testid="sign-up-nudge"
-                >
-                  Sign up
-                </Link>{" "}
-                to keep your votes and post your own polls.
-              </>
-            )}
-          </p>
-        )}
-        {pending && vote.status === "open" && <p className="text-sm font-medium">Saving…</p>}
-
-        <div className="flex gap-3 md:justify-end">
-          {mode === "feed" ? (
-            voted || !canVote ? (
-              <Button size="lg" className="flex-1 md:flex-none md:px-10" onClick={() => loadNext(skipped)} disabled={pending}>
-                Next poll
-                <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
-              </Button>
-            ) : (
-              <Button size="lg" variant="outline" className="flex-1 md:flex-none md:px-10" onClick={skip} disabled={pending}>
-                Skip
-                <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
-              </Button>
-            )
-          ) : (
-            <Link
-              href="/"
-              className={cn(buttonVariants({ size: "lg", variant: voted ? "default" : "outline" }), "flex-1 md:flex-none md:px-10")}
+        <div className="flex items-start gap-3">
+          <h1 className="flex-1 text-3xl leading-tight font-extrabold tracking-tight text-balance sm:text-4xl">
+            {poll.title ?? UNTITLED}
+          </h1>
+          {canReport && !reporting && (
+            <Button
+              variant="ghost"
+              size="icon-lg"
+              className="mt-0.5"
+              aria-label="Report this poll"
+              title="Report this poll"
+              onClick={openReport}
+              disabled={pending}
             >
-              {voted ? "Next poll" : "More polls"}
-              <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
-            </Link>
+              <FlagIcon />
+            </Button>
           )}
         </div>
       </div>
+
+      {reporting ? (
+        <ReportPanel
+          pollId={poll.id}
+          pending={pending}
+          error={error}
+          onSubmit={sendReport}
+          onCancel={() => {
+            setError(null);
+            setReporting(false);
+          }}
+        />
+      ) : (
+        <>
+          {poll.status !== "active" && (
+            <p role="status" className="rounded-xl border-2 border-foreground bg-card p-3 text-sm font-medium">
+              This poll has been hidden by moderators. Only you can see it.
+            </p>
+          )}
+          {isOwnPoll && (
+            <p role="status" className="rounded-xl border-2 border-foreground bg-card p-3 text-sm font-medium">
+              This is your poll. You can&apos;t vote on it, but you can watch the results.
+            </p>
+          )}
+
+          <PollCardGrid count={poll.options.length} showVs={!voted} className="flex-1 md:min-h-[26rem] md:gap-6">
+            {poll.options.map((option, index) => (
+              <li key={option.id} className="flex min-h-0">
+                <OptionCard
+                  option={option}
+                  index={index}
+                  chosen={voted && vote.optionId === option.id}
+                  voted={voted}
+                  crowdPick={topPercent !== null && resultFor(option.id)?.percent === topPercent}
+                  result={resultFor(option.id)}
+                  disabled={!canVote || pending}
+                  onVote={() => castVote(option)}
+                />
+              </li>
+            ))}
+          </PollCardGrid>
+
+          <div className="flex flex-col gap-3" aria-live="polite">
+            {error && (
+              <p role="alert" className="text-sm font-medium text-destructive">
+                {error}
+              </p>
+            )}
+            {(results || voted) && (
+              <p className="text-base" data-testid="results-total">
+                {verdict && <strong className="font-bold">{verdict} </strong>}
+                {vote.status === "voted" && vote.alreadyVoted && <strong className="font-bold">You&apos;d already voted on this poll. </strong>}
+                {results && (results.total === 0 ? "No votes yet." : `${results.total.toLocaleString("en")} ${results.total === 1 ? "vote" : "votes"}.`)}
+                {voted && kind !== "member" && (
+                  <>
+                    {" "}
+                    <Link
+                      href={`/sign-in?next=${encodeURIComponent(pathname)}`}
+                      className="font-bold underline underline-offset-4"
+                      data-testid="sign-up-nudge"
+                    >
+                      Sign up
+                    </Link>{" "}
+                    to keep your votes and post your own polls.
+                  </>
+                )}
+              </p>
+            )}
+            {pending && vote.status === "open" && <p className="text-sm font-medium">Saving…</p>}
+
+            <div className="flex gap-3 md:justify-end">
+              {mode === "feed" ? (
+                voted || !canVote ? (
+                  <Button size="lg" className="flex-1 md:flex-none md:px-10" onClick={() => loadNext(skipped)} disabled={pending}>
+                    Next poll
+                    <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
+                  </Button>
+                ) : (
+                  <Button size="lg" variant="outline" className="flex-1 md:flex-none md:px-10" onClick={skip} disabled={pending}>
+                    Skip
+                    <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
+                  </Button>
+                )
+              ) : (
+                <Link
+                  href="/"
+                  className={cn(buttonVariants({ size: "lg", variant: voted ? "default" : "outline" }), "flex-1 md:flex-none md:px-10")}
+                >
+                  {voted ? "Next poll" : "More polls"}
+                  <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
+                </Link>
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </section>
   );
 }
