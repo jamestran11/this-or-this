@@ -51,7 +51,7 @@ Claude must verify its own work before calling something done:
 
 ## First milestone (web app)
 
-**Status (2026-12-15):** steps 1-3 done and verified (user tested email-code sign-up, sign-in and sign-out). Step 4 done and verified (user posted polls with photos). Step 5 done (`*_voting.sql`; home page `/` is the voting screen with Skip; poll pages vote too). Step 6 built, tested and pushed (`*_results.sql`, results after voting, `/polls/mine`); **waiting for the user's hand test** (vote, reopen the poll, check My polls). That completes the first milestone; see "Next milestones" below.
+**Status (2026-12-15):** steps 1-3 done and verified (user tested email-code sign-up, sign-in and sign-out). Step 4 done and verified (user posted polls with photos). Step 5 done (`*_voting.sql`; home page `/` is the voting screen with Skip; poll pages vote too). Step 6 done and verified (`*_results.sql`, results after voting, `/polls/mine`; user hand-tested 2026-12-16). **First milestone complete**; see "Next milestones" below.
 
 1. Monorepo scaffold, Next.js app, Supabase client wiring, CI
 2. Data model + RLS (`supabase/migrations/*_init_polls.sql`): profiles, polls, poll_options (2-4, text and/or image), votes (one per user per poll, final). Counts maintained by triggers. Polls are created only via `create_poll()`; `next_poll()` picks a random unvoted poll.
@@ -86,7 +86,7 @@ Each starts with a plan for the user to review before coding.
      - Medium: (5) images letterboxed in grey squares (`object-contain`); (6) wasted space: poll uses the top half of a phone screen, Skip is a small corner button, desktop cards small, no keyboard shortcuts; (7) no share button, and shared links have a generic title and no preview image; (8) guests are never asked to sign up at a good moment (e.g. right after voting); (9) crowded member header on phones, "New poll" twice on My polls, "Sign in" shown on the sign-in page itself; (10) plain New poll form, no preview, small picture button.
      - Polish: (11) no identity: all black/white/grey, plain text logo, default Next.js favicon; (12) default Next.js 404 page (different font, no way back); (13) weak hover state on desktop options; sign-in card floats mid-screen on phones.
      - Also: test polls ("asdfa") to clean up before launch.
-   - **Next:** start (b) with the voting screen (it holds findings 1-6). The user hasn't yet said whether to go straight to mockups or first pick items from the list; ask when resuming.
+   - **Next:** start (b) with the voting screen (it holds findings 1-6). Decided 2026-12-16: go straight to mockups (they address the findings); the user picks which fixes to build afterwards.
 2. **Moderation:** reporting, hiding content, blocking users (required by App Store review for user-uploaded content). The `poll_status` enum (`hidden`, `removed`) is already in place.
 3. **Putting it online:** Vercel hosting; verify the user's own email domain in Resend so sign-in codes reach everyone.
 4. **iOS app:** Expo, reusing `packages/shared`.
