@@ -5,6 +5,10 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@this-or-this/shared"],
   cacheComponents: true,
   partialPrefetching: true,
+  // The link preview image reads its fonts from disk at runtime; make sure hosting bundles them.
+  outputFileTracingIncludes: {
+    "/polls/[id]/opengraph-image": ["./assets/fonts/**"],
+  },
   turbopack: {
     rules: {
       "*.css": {

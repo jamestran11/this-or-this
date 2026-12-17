@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
 // Creating a poll needs a full account, which needs an emailed code, so that flow is tested by
@@ -24,6 +25,37 @@ test("an unknown URL shows the same not-found page", async ({ page }) => {
   const response = await page.goto("/no-such-page");
   expect(response?.status()).toBe(404);
   await expect(page.getByText(/could not be found/i)).toBeVisible();
+});
+
+test("a poll's page has its question as the title, and a preview image for shared links", async ({ page, request }, testInfo) => {
+  await page.goto("/");
+  const voter = page.getByTestId("poll-voter");
+  await expect(voter.or(page.getByTestId("no-polls"))).toBeVisible({ timeout: 10_000 });
+  test.skip(!(await voter.isVisible()), "No polls to look at right now");
+  const pollId = await voter.getAttribute("data-poll-id");
+
+  await page.goto(`/polls/${pollId}`);
+  await expect(page).toHaveTitle(/ · ThisOrThis$/);
+  await expect(page).not.toHaveTitle("Poll · ThisOrThis"); // the generic title is for hidden/unknown polls
+  await expect(page.locator('meta[property="og:title"]')).toHaveAttribute("content", /\S/);
+  await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute("content", "summary_large_image");
+
+  const imageUrl = await page.locator('meta[property="og:image"]').getAttribute("content");
+  expect(imageUrl).toContain(`/polls/${pollId}/opengraph-image`);
+  const image = await request.get(new URL(imageUrl!).pathname);
+  expect(image.status()).toBe(200);
+  expect(image.headers()["content-type"]).toBe("image/png");
+  await testInfo.attach("preview", { body: await image.body(), contentType: "image/png" });
+  writeFileSync(testInfo.outputPath("preview.png"), await image.body());
+});
+
+test("unknown polls get the generic title and preview", async ({ page, request }) => {
+  const id = "00000000-0000-4000-8000-000000000000";
+  const image = await request.get(`/polls/${id}/opengraph-image`);
+  expect(image.status()).toBe(200);
+  expect(image.headers()["content-type"]).toBe("image/png");
+  await page.goto(`/polls/${id}`);
+  await expect(page).toHaveTitle("Poll · ThisOrThis");
 });
 
 test("the moderators' review page looks like any missing page to everyone else", async ({ page }) => {

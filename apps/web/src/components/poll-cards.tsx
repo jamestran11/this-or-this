@@ -6,7 +6,7 @@ import { cn } from "cn";
  */
 
 /** Shown for polls posted without a title. */
-export const UNTITLED = "This or this?";
+export { UNTITLED } from "@/lib/poll-text";
 
 /**
  * Card backgrounds for options without a picture, and the card tilts, by position.

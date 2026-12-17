@@ -17,8 +17,10 @@ import { blockAction, reportAction, unblockAction } from "@/app/actions/moderati
 import { voteAction } from "@/app/actions/voting";
 import { OptionCard, PollCardGrid, UNTITLED } from "@/components/poll-cards";
 import { ReportPanel } from "@/components/report-panel";
+import { ShareButton } from "@/components/share-button";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { pollHeadline } from "@/lib/poll-text";
 import { createClient } from "@/lib/supabase/client";
 import { announceVote } from "@/lib/vote-events";
 import { cn } from "cn";
@@ -42,6 +44,8 @@ interface Props {
   /** The signed-in user (full or guest), or null without a session. */
   viewerId: string | null;
   viewerKind: ViewerKind;
+  /** The viewer just posted this poll (single-poll page right after New poll). */
+  justPosted?: boolean;
 }
 
 type VoteState =
@@ -55,7 +59,15 @@ type VoteState =
  */
 const getSupabase = () => createClient();
 
-export function PollVoter({ mode, initialPoll, initialVote, initialResults, viewerId, viewerKind }: Props) {
+export function PollVoter({
+  mode,
+  initialPoll,
+  initialVote,
+  initialResults,
+  viewerId,
+  viewerKind,
+  justPosted = false,
+}: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const [poll, setPoll] = useState(initialPoll);
@@ -406,8 +418,15 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
             </p>
           )}
           {isOwnPoll && (
-            <p role="status" className="rounded-xl border-2 border-foreground bg-card p-3 text-sm font-medium">
-              This is your poll. You can&apos;t vote on it, but you can watch the results.
+            <p role="status" className="rounded-xl border-2 border-foreground bg-card p-3 text-sm font-medium" data-testid="own-poll">
+              {justPosted && poll.status === "active" ? (
+                <>
+                  <strong className="font-bold">Your poll is up!</strong> Share it so people can vote. You can watch the
+                  results here.
+                </>
+              ) : (
+                "This is your poll. You can't vote on it, but you can watch the results."
+              )}
             </p>
           )}
 
@@ -457,6 +476,15 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
             {pending && vote.status === "open" && <p className="text-sm font-medium">Saving…</p>}
 
             <div className="flex gap-3 md:justify-end">
+              {/* Worth sharing once you've voted, or on your own poll. */}
+              {(voted || isOwnPoll) && poll.status === "active" && (
+                <ShareButton
+                  pollId={poll.id}
+                  title={pollHeadline(poll.title, poll.options.map((o) => o.label))}
+                  variant={isOwnPoll && mode === "single" ? "default" : "outline"}
+                  className="flex-1 md:flex-none md:w-44"
+                />
+              )}
               {mode === "feed" ? (
                 voted || !canVote ? (
                   <Button size="lg" className="flex-1 md:flex-none md:px-10" onClick={() => loadNext(skipped)} disabled={pending}>

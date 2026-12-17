@@ -23,5 +23,6 @@ export async function createPollAction(_prev: CreatePollState, formData: FormDat
   const result = await createPoll(supabase, input);
   if (!result.ok) return { error: result.error };
 
-  redirect(`/polls/${result.value}`);
+  // ?posted=1 makes the poll page greet the creator with a Share button.
+  redirect(`/polls/${result.value}?posted=1`);
 }
