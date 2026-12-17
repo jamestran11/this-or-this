@@ -7,12 +7,14 @@ import {
   type PollResultsView,
   type PollView,
 } from "@this-or-this/shared";
+import { ArrowRightIcon } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
 import { nextPollAction, voteAction } from "@/app/actions/voting";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
+import { announceVote } from "@/lib/vote-events";
 import { cn } from "cn";
 
 type Mode =
@@ -20,6 +22,8 @@ type Mode =
   | "feed"
   /** A single poll's page (shared link): vote, then go to the home page for more. */
   | "single";
+
+type ViewerKind = "none" | "guest" | "member";
 
 interface Props {
   mode: Mode;
@@ -31,14 +35,36 @@ interface Props {
   initialResults: PollResultsView | null;
   /** The signed-in user (full or guest), or null without a session. */
   viewerId: string | null;
+  viewerKind: ViewerKind;
 }
 
 type VoteState =
   | { status: "open" }
   | { status: "voted"; optionId: string | null; alreadyVoted: boolean };
 
-export function PollVoter({ mode, initialPoll, initialVote, initialResults, viewerId }: Props) {
+/** Shown for polls posted without a title. */
+const UNTITLED = "This or this?";
+
+/**
+ * Card backgrounds for options without a picture, and the card tilts ("stickers"), by position.
+ * Ink text on each tint is at least 7:1.
+ */
+const TINTS = ["bg-[#ff8a65]", "bg-[#7ed6a7]", "bg-[#8fb3ff]", "bg-[#c9a7ff]"];
+const TILTS = ["-rotate-1", "rotate-1", "-rotate-[0.6deg]", "rotate-[0.6deg]"];
+
+/**
+ * Grid per number of options. Phones stack 2-3 options (2x2 for 4); wider screens put them side
+ * by side. Rows have a minimum height so pictures stay big enough to judge.
+ */
+const GRID: Record<number, string> = {
+  2: "grid-rows-[repeat(2,minmax(11rem,1fr))] md:grid-cols-2 md:grid-rows-1",
+  3: "grid-rows-[repeat(3,minmax(8.5rem,1fr))] md:grid-cols-3 md:grid-rows-1",
+  4: "grid-cols-2 grid-rows-[repeat(2,minmax(11rem,1fr))] md:grid-cols-4 md:grid-rows-1",
+};
+
+export function PollVoter({ mode, initialPoll, initialVote, initialResults, viewerId, viewerKind }: Props) {
   const router = useRouter();
+  const pathname = usePathname();
   const [poll, setPoll] = useState(initialPoll);
   const [vote, setVote] = useState<VoteState>(
     initialVote ? { status: "voted", optionId: initialVote, alreadyVoted: false } : { status: "open" },
@@ -48,6 +74,7 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
   const [pending, startTransition] = useTransition();
   const [skipped, setSkipped] = useState<string[]>([]);
   const [userId, setUserId] = useState(viewerId);
+  const [kind, setKind] = useState(viewerKind);
   // Created on first use, in the browser (this component also renders once on the server).
   const supabaseRef = useRef<ReturnType<typeof createClient> | null>(null);
 
@@ -70,6 +97,7 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
       };
     }
     setUserId(data.user.id);
+    setKind("guest");
     return { ok: true, created: true };
   }
 
@@ -94,8 +122,10 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
         alreadyVoted: result.value.alreadyVoted,
       });
       setResults(result.value.results);
-      // A new guest session changes the header ("Voting as guest"): re-render server parts.
+      // A new guest session changes the header (guest status): re-render server parts. That also
+      // re-counts "votes today"; otherwise tell the counter directly.
       if (session.created) router.refresh();
+      else if (!result.value.alreadyVoted) announceVote();
     });
   }
 
@@ -123,14 +153,14 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
 
   if (!poll) {
     return (
-      <section className="flex flex-col items-center gap-4 py-16 text-center" data-testid="no-polls">
-        <h1 className="text-2xl font-bold tracking-tight">You&apos;re all caught up</h1>
-        <p className="text-muted-foreground">There are no more polls to vote on right now. Make one for others!</p>
-        <Link href="/polls/new" className={buttonVariants()}>
+      <section className="flex flex-col items-center gap-5 py-16 text-center" data-testid="no-polls">
+        <h1 className="text-4xl font-extrabold tracking-tight">You&apos;re all caught up</h1>
+        <p className="text-base">There are no more polls to vote on right now. Make one for others!</p>
+        <Link href="/polls/new" className={buttonVariants({ size: "lg" })}>
           New poll
         </Link>
         {error && (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm font-medium text-destructive">
             {error}
           </p>
         )}
@@ -140,69 +170,114 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
 
   const isOwnPoll = userId === poll.creatorId;
   const canVote = vote.status === "open" && !isOwnPoll && poll.status === "active";
+  const voted = vote.status === "voted";
   const resultFor = (optionId: string) => results?.options.find((r) => r.optionId === optionId) ?? null;
+  // "Crowd pick": the option(s) with the most votes, once there are any votes.
+  const topPercent = results && results.total > 0 ? Math.max(...results.options.map((r) => r.percent)) : null;
+  const chosenResult = voted && vote.optionId ? resultFor(vote.optionId) : null;
+  const verdict =
+    chosenResult && topPercent !== null
+      ? chosenResult.percent === topPercent
+        ? "The crowd agrees."
+        : "Against the crowd. Respect."
+      : null;
 
   return (
-    <section className="flex flex-col gap-6" data-testid="poll-voter" data-poll-id={poll.id}>
-      <h1 className="text-2xl font-bold tracking-tight">{poll.title ?? "Which one?"}</h1>
+    <section className="flex flex-1 flex-col gap-4" data-testid="poll-voter" data-poll-id={poll.id}>
+      <div className="flex flex-col gap-2">
+        {kind === "none" && canVote && (
+          <p className="text-sm font-medium" data-testid="first-visit">
+            Pick one. See if the crowd agrees. No account needed.
+          </p>
+        )}
+        <h1 className="text-3xl leading-tight font-extrabold tracking-tight text-balance sm:text-4xl">
+          {poll.title ?? UNTITLED}
+        </h1>
+      </div>
       {poll.status !== "active" && (
-        <p role="status" className="rounded-md bg-muted p-3 text-sm text-muted-foreground">
+        <p role="status" className="rounded-xl border-2 border-foreground bg-card p-3 text-sm font-medium">
           This poll has been hidden by moderators. Only you can see it.
         </p>
       )}
       {isOwnPoll && (
-        <p role="status" className="rounded-md bg-muted p-3 text-sm text-muted-foreground">
+        <p role="status" className="rounded-xl border-2 border-foreground bg-card p-3 text-sm font-medium">
           This is your poll. You can&apos;t vote on it, but you can watch the results.
         </p>
       )}
 
-      {/* Side by side even on phones, so every choice is visible without scrolling. */}
-      <ul className={cn("grid grid-cols-2 gap-3 sm:gap-4", poll.options.length === 3 && "sm:grid-cols-3")}>
-        {poll.options.map((option) => (
-          <li key={option.id} className="flex">
-            <OptionButton
+      <ul className={cn("relative grid flex-1 gap-4 md:min-h-[26rem] md:gap-6", GRID[poll.options.length] ?? GRID[2])}>
+        {poll.options.map((option, index) => (
+          <li key={option.id} className="flex min-h-0">
+            <OptionCard
               option={option}
-              chosen={vote.status === "voted" && vote.optionId === option.id}
-              voted={vote.status === "voted"}
+              index={index}
+              chosen={voted && vote.optionId === option.id}
+              voted={voted}
+              crowdPick={topPercent !== null && resultFor(option.id)?.percent === topPercent}
               result={resultFor(option.id)}
               disabled={!canVote || pending}
               onVote={() => castVote(option)}
             />
           </li>
         ))}
+        {poll.options.length === 2 && !voted && (
+          <li
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-1/2 flex size-14 -translate-x-1/2 -translate-y-1/2 -rotate-6 items-center justify-center rounded-full bg-foreground font-heading text-xl font-extrabold text-background"
+          >
+            VS
+          </li>
+        )}
       </ul>
 
-      <div className="flex min-h-8 flex-wrap items-center gap-3" aria-live="polite">
+      <div className="flex flex-col gap-3" aria-live="polite">
         {error && (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm font-medium text-destructive">
             {error}
           </p>
         )}
-        {results && (
-          <p className="text-sm font-medium" data-testid="results-total">
-            {results.total === 0 ? "No votes yet" : `${results.total} ${results.total === 1 ? "vote" : "votes"}`}
+        {(results || voted) && (
+          <p className="text-base" data-testid="results-total">
+            {verdict && <strong className="font-bold">{verdict} </strong>}
+            {vote.status === "voted" && vote.alreadyVoted && <strong className="font-bold">You&apos;d already voted on this poll. </strong>}
+            {results && (results.total === 0 ? "No votes yet." : `${results.total.toLocaleString("en")} ${results.total === 1 ? "vote" : "votes"}.`)}
+            {voted && kind !== "member" && (
+              <>
+                {" "}
+                <Link
+                  href={`/sign-in?next=${encodeURIComponent(pathname)}`}
+                  className="font-bold underline underline-offset-4"
+                  data-testid="sign-up-nudge"
+                >
+                  Sign up
+                </Link>{" "}
+                to keep your votes and post your own polls.
+              </>
+            )}
           </p>
         )}
-        {vote.status === "voted" && (
-          <p role="status" className="text-sm text-muted-foreground">
-            {vote.alreadyVoted ? "You'd already voted on this poll." : "Thanks for voting!"}
-          </p>
-        )}
-        {pending && vote.status === "open" && <p className="text-sm text-muted-foreground">Saving…</p>}
-        <div className="ml-auto flex gap-2">
+        {pending && vote.status === "open" && <p className="text-sm font-medium">Saving…</p>}
+
+        <div className="flex gap-3 md:justify-end">
           {mode === "feed" ? (
-            vote.status === "voted" || !canVote ? (
-              <Button onClick={() => loadNext(skipped)} disabled={pending}>
+            voted || !canVote ? (
+              <Button size="lg" className="flex-1 md:flex-none md:px-10" onClick={() => loadNext(skipped)} disabled={pending}>
                 Next poll
+                <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
               </Button>
             ) : (
-              <Button variant="outline" onClick={skip} disabled={pending}>
+              <Button size="lg" variant="outline" className="flex-1 md:flex-none md:px-10" onClick={skip} disabled={pending}>
                 Skip
+                <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
               </Button>
             )
           ) : (
-            <Link href="/" className={buttonVariants({ variant: vote.status === "voted" ? "default" : "outline" })}>
-              {vote.status === "voted" ? "Next poll" : "More polls"}
+            <Link
+              href="/"
+              className={cn(buttonVariants({ size: "lg", variant: voted ? "default" : "outline" }), "flex-1 md:flex-none md:px-10")}
+            >
+              {voted ? "Next poll" : "More polls"}
+              <ArrowRightIcon aria-hidden="true" data-icon="inline-end" />
             </Link>
           )}
         </div>
@@ -211,17 +286,21 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
   );
 }
 
-function OptionButton({
+function OptionCard({
   option,
+  index,
   chosen,
   voted,
+  crowdPick,
   result,
   disabled,
   onVote,
 }: {
   option: PollOptionView;
+  index: number;
   chosen: boolean;
   voted: boolean;
+  crowdPick: boolean;
   result: OptionResultView | null;
   disabled: boolean;
   onVote: () => void;
@@ -231,6 +310,9 @@ function OptionButton({
   const label = [voted || result ? name : `Vote for ${name}`, chosen && "your vote", resultText]
     .filter(Boolean)
     .join(", ");
+  const hasImage = !!option.imagePath;
+  // After voting, the options you didn't pick settle down: no tilt, smaller shadow, grey picture.
+  const faded = voted && !chosen;
 
   return (
     <button
@@ -241,49 +323,85 @@ function OptionButton({
       data-testid="vote-option"
       data-chosen={chosen || undefined}
       className={cn(
-        "relative flex w-full flex-col overflow-hidden rounded-xl bg-card text-left ring-1 ring-foreground/10 transition",
-        "outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-        !disabled && "cursor-pointer hover:ring-2 hover:ring-primary/60 active:scale-[0.99]",
-        chosen && "ring-3 ring-primary",
-        voted && !chosen && "opacity-75",
+        "relative flex w-full flex-col overflow-hidden rounded-2xl border-3 border-foreground text-left transition-[transform,box-shadow] duration-200 motion-reduce:transition-none",
+        "outline-none focus-visible:ring-4 focus-visible:ring-foreground/40",
+        chosen ? "bg-pick shadow-[7px_7px_0_var(--color-foreground)]" : "bg-card",
+        !faded && TILTS[index % TILTS.length],
+        faded ? "shadow-hard-sm" : !chosen && "shadow-hard",
+        !disabled && "cursor-pointer hover:-translate-y-0.5 hover:shadow-[7px_7px_0_var(--color-foreground)] active:translate-y-0 active:shadow-hard-sm",
       )}
     >
-      {option.imagePath &&
-        (option.imageUrl ? (
-          // Signed, short-lived Supabase URL of an already-shrunk image; next/image's optimizer
-          // would only add a second copy. Width/height are unknown, so reserve a square.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={option.imageUrl} alt="" className="aspect-square w-full bg-muted object-contain" />
-        ) : (
-          <div className="flex aspect-square items-center justify-center bg-muted text-sm text-muted-foreground">
-            Picture unavailable
-          </div>
-        ))}
-      {option.label && <span className="p-4 text-center text-lg font-medium">{option.label}</span>}
-
-      {(result || chosen) && (
-        <span className="mt-auto flex flex-col gap-1.5 border-t px-3 py-2.5" data-testid={result ? "option-result" : undefined}>
-          <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-            {result && <span className="text-lg font-semibold tabular-nums">{result.percent}%</span>}
-            {chosen && (
-              <span className="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">
-                Your vote
-              </span>
-            )}
-            {result && (
-              <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-                {result.votes} {result.votes === 1 ? "vote" : "votes"}
-              </span>
-            )}
-          </span>
-          {result && (
-            <span className="h-2 overflow-hidden rounded-full bg-muted">
-              <span
-                className={cn("block h-full rounded-full transition-[width] duration-500", chosen ? "bg-primary" : "bg-foreground/40")}
-                style={{ width: `${result.percent}%` }}
-              />
+      {/* The picture (or a colored panel with the text), with the result bar over it. */}
+      <span className={cn("relative min-h-0 flex-1 overflow-hidden", !hasImage && TINTS[index % TINTS.length])}>
+        {hasImage &&
+          (option.imageUrl ? (
+            // Signed, short-lived Supabase URL of an already-shrunk image; next/image's optimizer
+            // would only add a second copy.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={option.imageUrl}
+              alt=""
+              className={cn(
+                "absolute inset-0 size-full object-cover transition-[filter] duration-500 motion-reduce:transition-none",
+                faded && "grayscale",
+              )}
+            />
+          ) : (
+            <span className="absolute inset-0 flex items-center justify-center bg-muted text-sm font-medium">
+              Picture unavailable
             </span>
+          ))}
+
+        {/* Result bar: sweeps across the card to the option's share of the votes. */}
+        <span
+          aria-hidden="true"
+          className={cn(
+            "absolute inset-y-0 left-0 border-foreground transition-[width] duration-900 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
+            chosen ? "bg-pick/85" : hasImage ? "bg-foreground/50" : "bg-foreground/15",
+            result && result.percent > 0 && result.percent < 100 && "border-r-3",
           )}
+          style={{ width: `${result?.percent ?? 0}%` }}
+        />
+
+        {!hasImage && (
+          <span className="relative flex size-full items-center justify-center p-4 text-center">
+            {/* Once the result bar is drawn, the text sits on a white label so the bar can't cut through it. */}
+            <span
+              className={cn(
+                "font-heading text-3xl font-extrabold break-words sm:text-4xl",
+                result && "rounded-xl border-3 border-foreground bg-card px-3 py-0.5 text-2xl shadow-hard-sm sm:text-3xl",
+              )}
+            >
+              {option.label}
+            </span>
+          </span>
+        )}
+
+        {crowdPick && (
+          <span className="absolute top-3 left-3 -rotate-3 rounded-lg bg-foreground px-2.5 py-1 text-xs font-extrabold tracking-widest text-background">
+            CROWD PICK
+          </span>
+        )}
+        {result && (
+          <span
+            className="absolute top-3 right-3 rotate-3 rounded-xl border-3 border-foreground bg-card px-3 font-heading text-3xl leading-tight font-extrabold tabular-nums animate-in duration-500 zoom-in-150 fade-in motion-reduce:animate-none sm:text-4xl"
+            data-testid="option-result"
+          >
+            {result.percent}%
+          </span>
+        )}
+        {chosen && !(hasImage && option.label) && (
+          <span className="absolute bottom-3 left-3 rounded-lg bg-foreground px-2.5 py-1 text-xs font-bold tracking-wide text-background uppercase">
+            Your pick
+          </span>
+        )}
+      </span>
+
+      {/* Label strip under a picture. */}
+      {hasImage && option.label && (
+        <span className="flex shrink-0 items-center justify-between gap-2 border-t-3 border-foreground px-4 py-2.5">
+          <span className="truncate font-heading text-xl font-extrabold">{option.label}</span>
+          {chosen && <span className="shrink-0 text-xs font-bold tracking-wide uppercase">Your pick</span>}
         </span>
       )}
     </button>

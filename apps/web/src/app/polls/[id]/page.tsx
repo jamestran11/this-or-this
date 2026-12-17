@@ -12,8 +12,8 @@ export const metadata: Metadata = { title: "Poll · ThisOrThis" };
 /** One poll, e.g. from a shared link. Vote here, then continue on the home page. */
 export default function PollPage({ params }: PageProps<"/polls/[id]">) {
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 p-6">
-      <Suspense fallback={<p className="text-sm text-muted-foreground">Loading poll…</p>}>
+    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 pt-2 pb-6 sm:px-6">
+      <Suspense fallback={<p className="text-sm font-medium">Loading poll…</p>}>
         <PollContent params={params} />
       </Suspense>
     </main>
@@ -51,6 +51,7 @@ async function PollContent({ params }: Pick<PageProps<"/polls/[id]">, "params">)
       initialVote={myVote.value}
       initialResults={results?.ok ? results.value : null}
       viewerId={viewer.kind === "none" ? null : viewer.id}
+      viewerKind={viewer.kind}
     />
   );
 }

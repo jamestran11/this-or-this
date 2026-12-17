@@ -196,6 +196,22 @@ export async function getMyVote(client: Client, pollId: string): Promise<Result<
   return ok(data?.option_id ?? null);
 }
 
+/**
+ * How many votes the user has cast since `since` (apps pass local midnight for "votes today").
+ * The database only lets users read their own votes, so this counts only theirs.
+ */
+export async function countMyVotesSince(client: Client, since: Date): Promise<Result<number>> {
+  const { count, error } = await client
+    .from("votes")
+    .select("poll_id", { count: "exact", head: true })
+    .gte("created_at", since.toISOString());
+  if (error) {
+    if (error.code === "42501") return ok(0); // not signed in: no votes
+    return fail("Couldn't count your votes.");
+  }
+  return ok(count ?? 0);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Results
 // ---------------------------------------------------------------------------------------------

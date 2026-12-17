@@ -18,6 +18,13 @@ test("home page shows a poll to vote on, or says there are none", async ({ page 
     expect(await options.count()).toBeGreaterThanOrEqual(2);
     await expect(options.first()).toHaveAccessibleName(/^Vote for /);
     await expect(page.getByRole("button", { name: "Skip" })).toBeVisible();
+    // First-time visitors are told how it works.
+    await expect(page.getByTestId("first-visit")).toBeVisible();
+    // Phones and computers both show every option without scrolling.
+    const viewport = page.viewportSize()!;
+    for (const box of await Promise.all((await options.all()).map((o) => o.boundingBox()))) {
+      expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height);
+    }
     // Results stay hidden until you vote.
     await expect(page.getByTestId("option-result")).toHaveCount(0);
     await expect(page.getByTestId("results-total")).toHaveCount(0);

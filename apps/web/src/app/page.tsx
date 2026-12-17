@@ -8,8 +8,8 @@ import { createClient } from "@/lib/supabase/server";
 /** The voting screen: a random poll the viewer hasn't voted on yet. */
 export default function Home() {
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-6 p-6">
-      <Suspense fallback={<p className="text-sm text-muted-foreground" data-testid="poll-loading">Loading poll…</p>}>
+    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 pt-2 pb-6 sm:px-6">
+      <Suspense fallback={<p className="text-sm font-medium" data-testid="poll-loading">Loading poll…</p>}>
         <HomeVoting />
       </Suspense>
     </main>
@@ -44,6 +44,7 @@ async function HomeVoting() {
       initialVote={null}
       initialResults={null}
       viewerId={viewer.kind === "none" ? null : viewer.id}
+      viewerKind={viewer.kind}
     />
   );
 }

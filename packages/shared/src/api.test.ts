@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   castVote,
+  countMyVotesSince,
   createPoll,
   getMyPolls,
   getMyVote,
@@ -226,6 +227,38 @@ describe("getMyVote", () => {
     expect(await getMyVote(client, "p1")).toEqual({ ok: true, value: null });
   });
 });
+
+describe("countMyVotesSince", () => {
+  /** A client whose votes query records its arguments and answers with `answer`. */
+  function countClient(answer: { count: number | null; error: { code: string; message: string } | null }) {
+    const calls: unknown[][] = [];
+    const query = {
+      select: (...args: unknown[]) => (calls.push(["select", ...args]), query),
+      gte: async (...args: unknown[]) => (calls.push(["gte", ...args]), answer),
+    };
+    const client = { from: (table: string) => (calls.push(["from", table]), query) } as unknown as Client;
+    return { client, calls };
+  }
+
+  it("counts votes since the given time, without downloading rows", async () => {
+    const since = new Date("2026-12-16T08:00:00.000Z");
+    const { client, calls } = countClient({ count: 7, error: null });
+    expect(await countMyVotesSince(client, since)).toEqual({ ok: true, value: 7 });
+    expect(calls).toEqual([
+      ["from", "votes"],
+      ["select", "poll_id", { count: "exact", head: true }],
+      ["gte", "created_at", "2026-12-16T08:00:00.000Z"],
+    ]);
+  });
+
+  it("is 0 without a session, and an error for other failures", async () => {
+    const noSession = countClient({ count: null, error: { code: "42501", message: "permission denied" } });
+    expect(await countMyVotesSince(noSession.client, new Date())).toEqual({ ok: true, value: 0 });
+    const broken = countClient({ count: null, error: { code: "08006", message: "connection failure" } });
+    expect((await countMyVotesSince(broken.client, new Date())).ok).toBe(false);
+  });
+});
+
 describe("getPollResults", () => {
   it("turns counts into percentages, in option order", async () => {
     const { client, rpc } = fakeClient({
