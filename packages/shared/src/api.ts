@@ -18,10 +18,16 @@ import { computePollResults } from "./vote";
  */
 export type Client = SupabaseClient<Database>;
 
-export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+/**
+ * `code` marks failures an app handles specially:
+ * - "account_missing": the session belongs to an account that no longer exists (deleted while
+ *   its login was still valid). Apps start a new guest session, or ask members to sign in again.
+ */
+export type FailureCode = "account_missing";
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string; code?: FailureCode };
 
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-const fail = <T>(error: string): Result<T> => ({ ok: false, error });
+const fail = <T>(error: string, code?: FailureCode): Result<T> => (code ? { ok: false, error, code } : { ok: false, error });
 
 // ---------------------------------------------------------------------------------------------
 // Images
@@ -182,7 +188,14 @@ export async function castVote(
   if (!error) return ok({ alreadyVoted: false });
   if (error.code === "23505") return ok({ alreadyVoted: true }); // one vote per user per poll
   if (error.code === "42501") return fail("You can't vote on this poll.");
-  if (error.code === "23503") return fail("That option isn't part of this poll.");
+  if (error.code === "23503") {
+    // A missing row that the vote points to. The voter: the account was deleted. Otherwise the
+    // poll or option (e.g. a deleted poll, or an option from another poll).
+    if (error.message.includes("votes_voter_id_fkey")) {
+      return fail("Your account no longer exists. Please sign in again.", "account_missing");
+    }
+    return fail("This poll or option no longer exists. Try the next poll.");
+  }
   return fail("Your vote didn't go through. Check your connection and try again.");
 }
 

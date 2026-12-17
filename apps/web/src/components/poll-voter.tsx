@@ -98,6 +98,10 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
    */
   async function ensureSession(): Promise<{ ok: true; created: boolean } | { ok: false; error: string }> {
     if (userId) return { ok: true, created: false };
+    return startGuestSession();
+  }
+
+  async function startGuestSession(): Promise<{ ok: true; created: true } | { ok: false; error: string }> {
     const { data, error } = await getSupabase().auth.signInAnonymously();
     if (error || !data.user) {
       return {
@@ -118,12 +122,23 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
     const pollId = poll.id;
     setError(null);
     startTransition(async () => {
-      const session = await ensureSession();
+      let session = await ensureSession();
       if (!session.ok) {
         setError(session.error);
         return;
       }
-      const result = await voteAction(pollId, option.id);
+      let result = await voteAction(pollId, option.id);
+      if (!result.ok && result.code === "account_missing" && kind !== "member") {
+        // The guest account behind this login was deleted (its login stays valid for up to an
+        // hour). Drop it, start a new guest session, and vote again, once.
+        await getSupabase().auth.signOut({ scope: "local" });
+        session = await startGuestSession();
+        if (!session.ok) {
+          setError(session.error);
+          return;
+        }
+        result = await voteAction(pollId, option.id);
+      }
       if (!result.ok) {
         setError(result.error);
         return;

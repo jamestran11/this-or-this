@@ -33,6 +33,19 @@ describe("voting", () => {
       expect(await db.counts(pollId)).toEqual({ options: [3, 2, 1], total: 6 });
     }));
 
+  it("a login whose account was deleted can't vote, and the error names the voter constraint", () =>
+    withRollback(async (db) => {
+      const { voter, pollId, optA } = await setup(db);
+      await db.asAdmin();
+      await db.query("delete from auth.users where id = $1", [voter.id]);
+      // The login (JWT) stays valid until it expires; the database still refuses the vote.
+      await db.as(voter);
+      const err = await db.expectError(VOTE, [pollId, optA]);
+      expect(err.code).toBe("23503");
+      // The apps rely on this name to start a fresh guest session (castVote: "account_missing").
+      expect(err.message).toContain("votes_voter_id_fkey");
+    }));
+
   it("one vote per person per poll: a second vote is rejected, even for another option", () =>
     withRollback(async (db) => {
       const { voter, pollId, optA, optB } = await setup(db);

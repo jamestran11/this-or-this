@@ -209,8 +209,26 @@ describe("castVote", () => {
   it("explains refusals", async () => {
     const own = fakeClient({ insert: async () => ({ error: { code: "42501", message: "new row violates row-level security policy" } }) });
     expect(await castVote(own.client, "p1", "o1")).toEqual({ ok: false, error: "You can't vote on this poll." });
-    const wrong = fakeClient({ insert: async () => ({ error: { code: "23503", message: "fk" } }) });
-    expect(await castVote(wrong.client, "p1", "o9")).toEqual({ ok: false, error: "That option isn't part of this poll." });
+    const fk = (constraint: string) =>
+      `insert or update on table "votes" violates foreign key constraint "${constraint}"`;
+    const wrong = fakeClient({ insert: async () => ({ error: { code: "23503", message: fk("votes_poll_id_option_id_fkey") } }) });
+    expect(await castVote(wrong.client, "p1", "o9")).toEqual({
+      ok: false,
+      error: "This poll or option no longer exists. Try the next poll.",
+    });
+  });
+
+  it("recognizes a session whose account was deleted", async () => {
+    const { client } = fakeClient({
+      insert: async () => ({
+        error: { code: "23503", message: 'insert or update on table "votes" violates foreign key constraint "votes_voter_id_fkey"' },
+      }),
+    });
+    expect(await castVote(client, "p1", "o1")).toEqual({
+      ok: false,
+      error: "Your account no longer exists. Please sign in again.",
+      code: "account_missing",
+    });
   });
 });
 
