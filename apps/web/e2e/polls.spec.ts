@@ -11,11 +11,19 @@ test("visitors who open /polls/new are sent to sign in first, then back", async 
   await expect(page.locator('input[name="next"]')).toHaveValue("/polls/new");
 });
 
-test("a poll link that doesn't exist shows not found", async ({ page }) => {
+test("a poll link that doesn't exist shows not found", async ({ page }, testInfo) => {
   for (const id of ["not-a-poll", "00000000-0000-4000-8000-000000000000"]) {
     await page.goto(`/polls/${id}`);
     await expect(page.getByText(/could not be found/i)).toBeVisible();
   }
+  await expect(page.getByRole("link", { name: "Vote on polls" })).toHaveAttribute("href", "/");
+  await page.screenshot({ path: testInfo.outputPath("not-found.png"), fullPage: true });
+});
+
+test("an unknown URL shows the same not-found page", async ({ page }) => {
+  const response = await page.goto("/no-such-page");
+  expect(response?.status()).toBe(404);
+  await expect(page.getByText(/could not be found/i)).toBeVisible();
 });
 
 test("visitors who open My polls are sent to sign in first", async ({ page }) => {

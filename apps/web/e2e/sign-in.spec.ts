@@ -10,6 +10,8 @@ test("header shows a sign-in link to visitors without a session", async ({ page 
   await menu.getByRole("link", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  // No "Sign in" link in the header while you're already on the sign-in page.
+  await expect(menu.getByRole("link", { name: "Sign in" })).toHaveCount(0);
 });
 
 test("sign-in form rejects an invalid email without sending anything", async ({ page }, testInfo) => {
