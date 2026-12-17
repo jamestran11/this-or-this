@@ -398,7 +398,11 @@ export function PollVoter({ mode, initialPoll, initialVote, initialResults, view
         <>
           {poll.status !== "active" && (
             <p role="status" className="rounded-xl border-2 border-foreground bg-card p-3 text-sm font-medium">
-              This poll has been hidden by moderators. Only you can see it.
+              {isOwnPoll
+                ? poll.status === "removed"
+                  ? "Moderators removed this poll. Only you can see it."
+                  : "This poll is hidden while moderators review it. Only you can see it."
+                : "This poll is hidden from everyone else. You can see it because you're a moderator."}
             </p>
           )}
           {isOwnPoll && (

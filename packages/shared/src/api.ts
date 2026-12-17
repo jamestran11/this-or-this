@@ -7,7 +7,7 @@ import {
   POLL_IMAGES_BUCKET,
   pollImagePath,
 } from "./images";
-import { ReportInput as ReportInputSchema, type ReportInput } from "./moderation";
+import { ReportInput as ReportInputSchema, type ReportInput, type ReportReason } from "./moderation";
 import { CreatePollInput } from "./poll";
 import { computePollResults } from "./vote";
 
@@ -333,6 +333,82 @@ export async function unblockUser(client: Client, userId: string): Promise<Resul
   const { error } = await client.from("blocks").delete().eq("blocked_id", userId);
   if (error) return fail("Couldn't undo that. Check your connection and try again.");
   return ok(null);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Admin (moderators). The database refuses all of these for anyone who isn't an admin.
+// ---------------------------------------------------------------------------------------------
+
+/** Whether the signed-in user is a moderator. False without a session or on any error. */
+export async function isAdmin(client: Client): Promise<boolean> {
+  const { data, error } = await client.rpc("is_admin");
+  return !error && data === true;
+}
+
+export interface ReviewItemView {
+  pollId: string;
+  title: string | null;
+  creatorId: string;
+  creatorBanned: boolean;
+  status: Database["public"]["Enums"]["poll_status"];
+  createdAt: string;
+  /** When a moderator last kept this poll (it won't be hidden automatically again), or null. */
+  keptAt: string | null;
+  totalVotes: number;
+  openReports: number;
+  /** Open reports per reason, most common first. */
+  reasons: Array<{ reason: ReportReason; count: number }>;
+  /** Notes from open reports, newest first. */
+  notes: string[];
+  lastReportedAt: string | null;
+}
+
+/** Polls that need a look: hidden ones first, then any with open reports (newest report first). */
+export async function getReviewQueue(client: Client, limit = 50): Promise<Result<ReviewItemView[]>> {
+  const { data, error } = await client.rpc("admin_review_queue", { p_limit: limit });
+  if (error) return fail(error.code === "42501" ? "Admins only." : "Couldn't load the review queue. Please try again.");
+  return ok(
+    (data ?? []).map((row) => ({
+      pollId: row.poll_id,
+      title: row.title,
+      creatorId: row.creator_id,
+      creatorBanned: row.creator_banned,
+      status: row.status,
+      createdAt: row.created_at,
+      keptAt: row.kept_at,
+      totalVotes: row.total_votes,
+      openReports: row.open_reports,
+      reasons: Object.entries((row.reasons ?? {}) as Record<string, number>)
+        .map(([reason, count]) => ({ reason: reason as ReportReason, count }))
+        .sort((a, b) => b.count - a.count),
+      notes: row.notes ?? [],
+      lastReportedAt: row.last_reported_at,
+    })),
+  );
+}
+
+export type ModerationAction = "keep" | "remove" | "ban";
+
+/**
+ * keep: the poll goes back up and won't be hidden automatically again. remove: the poll is taken
+ * down. ban: the poll's creator can't post, upload, vote or report, and all their polls are removed.
+ * Each closes the poll's open reports.
+ */
+export async function moderate(
+  client: Client,
+  action: ModerationAction,
+  target: { pollId: string; creatorId: string },
+): Promise<Result<null>> {
+  const { error } =
+    action === "keep"
+      ? await client.rpc("admin_keep_poll", { p_poll_id: target.pollId })
+      : action === "remove"
+        ? await client.rpc("admin_remove_poll", { p_poll_id: target.pollId })
+        : await client.rpc("admin_ban_user", { p_user_id: target.creatorId });
+  if (!error) return ok(null);
+  if (error.code === "42501") return fail(error.message.startsWith("permission denied") ? "Admins only." : `${error.message}.`);
+  if (error.code === "P0002") return fail("That poll or account no longer exists.");
+  return fail("That didn't go through. Check your connection and try again.");
 }
 
 // ---------------------------------------------------------------------------------------------

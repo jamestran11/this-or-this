@@ -1,6 +1,14 @@
 "use server";
 
-import { blockUser, reportPoll, unblockUser, type ReportInput, type Result } from "@this-or-this/shared";
+import {
+  blockUser,
+  moderate,
+  reportPoll,
+  unblockUser,
+  type ModerationAction,
+  type ReportInput,
+  type Result,
+} from "@this-or-this/shared";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
@@ -21,6 +29,24 @@ const BAD_INPUT = "Something went wrong. Please reload the page.";
 export async function blockAction(userId: string): Promise<Result<null>> {
   if (!Id.safeParse(userId).success) return { ok: false, error: BAD_INPUT };
   return blockUser(await createClient(), userId);
+}
+
+const ModerateInput = z.object({
+  action: z.enum(["keep", "remove", "ban"]),
+  pollId: z.uuid(),
+  creatorId: z.uuid(),
+});
+
+/** Admins: keep or remove a poll, or ban its creator. The database refuses everyone else. */
+export async function moderateAction(input: {
+  action: ModerationAction;
+  pollId: string;
+  creatorId: string;
+}): Promise<Result<null>> {
+  const parsed = ModerateInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: BAD_INPUT };
+  const { action, pollId, creatorId } = parsed.data;
+  return moderate(await createClient(), action, { pollId, creatorId });
 }
 
 /** Undo blockAction. */

@@ -26,6 +26,12 @@ test("an unknown URL shows the same not-found page", async ({ page }) => {
   await expect(page.getByText(/could not be found/i)).toBeVisible();
 });
 
+test("the moderators' review page looks like any missing page to everyone else", async ({ page }) => {
+  await page.goto("/admin");
+  await expect(page.getByText(/could not be found/i)).toBeVisible();
+  await expect(page.getByTestId("review-queue")).toHaveCount(0);
+});
+
 test("visitors who open My polls are sent to sign in first", async ({ page }) => {
   await page.goto("/polls/mine");
   await expect(page).toHaveURL((url) => url.pathname === "/sign-in" && url.searchParams.get("next") === "/polls/mine");

@@ -1,3 +1,4 @@
+import { isAdmin } from "@this-or-this/shared";
 import { PlusIcon } from "lucide-react";
 import Link from "next/link";
 import { HideOnPath } from "@/components/hide-on-path";
@@ -5,12 +6,14 @@ import { MemberMenu } from "@/components/member-menu";
 import { buttonVariants } from "@/components/ui/button";
 import { VoteStreak } from "@/components/vote-streak";
 import { getViewer } from "@/lib/auth/viewer";
+import { createClient } from "@/lib/supabase/server";
 
 /** Top-right account area: sign-in link, guest's "Create account", or a member's New poll + menu. */
 export async function AccountMenu() {
   const viewer = await getViewer();
 
   if (viewer.kind === "member") {
+    const admin = await isAdmin(await createClient());
     return (
       <div className="flex items-center gap-2" data-testid="account-menu" data-viewer="member">
         <VoteStreak />
@@ -20,7 +23,7 @@ export async function AccountMenu() {
             New poll
           </Link>
         </HideOnPath>
-        <MemberMenu email={viewer.email} />
+        <MemberMenu email={viewer.email} isAdmin={admin} />
       </div>
     );
   }

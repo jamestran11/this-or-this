@@ -9,7 +9,11 @@ import {
   getNextPollId,
   getPollResults,
   getPoll,
+  getReviewQueue,
+  isAdmin,
   MAX_SKIPPED_POLLS,
+  moderate,
+  type ModerationAction,
   rememberSkip,
   reportPoll,
   unblockUser,
@@ -359,6 +363,84 @@ describe("blockUser / unblockUser", () => {
   it("unblocks", async () => {
     const { client } = fakeClient({});
     expect(await unblockUser(client, OTHER)).toEqual({ ok: true, value: null });
+  });
+});
+
+describe("admin", () => {
+  it("isAdmin is true only when the database says so", async () => {
+    expect(await isAdmin(fakeClient({ rpc: async () => ({ data: true, error: null }) }).client)).toBe(true);
+    expect(await isAdmin(fakeClient({ rpc: async () => ({ data: false, error: null }) }).client)).toBe(false);
+    expect(await isAdmin(fakeClient({ rpc: async () => ({ data: null, error: { code: "42501", message: "x" } }) }).client)).toBe(false);
+  });
+
+  it("getReviewQueue maps rows and sorts reasons by count", async () => {
+    const { client, rpc } = fakeClient({
+      rpc: async () => ({
+        data: [
+          {
+            poll_id: "p1",
+            title: null,
+            creator_id: "u1",
+            creator_banned: false,
+            status: "hidden",
+            created_at: "2026-12-17T10:00:00Z",
+            kept_at: null,
+            total_votes: 7,
+            open_reports: 3,
+            reasons: { spam: 1, sexual: 2 },
+            notes: ["gross"],
+            last_reported_at: "2026-12-17T11:00:00Z",
+          },
+        ],
+        error: null,
+      }),
+    });
+    const result = await getReviewQueue(client);
+    expect(rpc).toHaveBeenCalledWith("admin_review_queue", { p_limit: 50 });
+    expect(result).toEqual({
+      ok: true,
+      value: [
+        {
+          pollId: "p1",
+          title: null,
+          creatorId: "u1",
+          creatorBanned: false,
+          status: "hidden",
+          createdAt: "2026-12-17T10:00:00Z",
+          keptAt: null,
+          totalVotes: 7,
+          openReports: 3,
+          reasons: [
+            { reason: "sexual", count: 2 },
+            { reason: "spam", count: 1 },
+          ],
+          notes: ["gross"],
+          lastReportedAt: "2026-12-17T11:00:00Z",
+        },
+      ],
+    });
+  });
+
+  it("moderate calls the matching database function", async () => {
+    const target = { pollId: "p1", creatorId: "u1" };
+    const cases: Array<[ModerationAction, string, object]> = [
+      ["keep", "admin_keep_poll", { p_poll_id: "p1" }],
+      ["remove", "admin_remove_poll", { p_poll_id: "p1" }],
+      ["ban", "admin_ban_user", { p_user_id: "u1" }],
+    ];
+    for (const [action, fn, args] of cases) {
+      const { client, rpc } = fakeClient({ rpc: async () => ({ data: null, error: null }) });
+      expect(await moderate(client, action, target)).toEqual({ ok: true, value: null });
+      expect(rpc).toHaveBeenCalledWith(fn, args);
+    }
+  });
+
+  it("moderate explains refusals", async () => {
+    const target = { pollId: "p1", creatorId: "u1" };
+    const notAdmin = fakeClient({ rpc: async () => ({ data: null, error: { code: "42501", message: "Admins only" } }) });
+    expect(await moderate(notAdmin.client, "remove", target)).toEqual({ ok: false, error: "Admins only." });
+    const admin = fakeClient({ rpc: async () => ({ data: null, error: { code: "42501", message: "Admins can't be banned" } }) });
+    expect(await moderate(admin.client, "ban", target)).toEqual({ ok: false, error: "Admins can't be banned." });
   });
 });
 
