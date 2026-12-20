@@ -109,7 +109,7 @@ Each starts with a plan for the user to review before coding.
 ## Later
 
 - A separate test Supabase project, so e2e tests can vote and post without touching live data (free plan allows 2 projects)
-- "Delete my poll" button (the database already allows creators to delete)
+- ~~"Delete my poll" button~~ done 2026-12-19 (`*_poll_delete.sql`: creators can delete their own polls except `removed` ones, which stay as the moderation record; hidden ones can be deleted. Shared `deletePoll` deletes the poll (with `.select("id")`, since an empty result means refused) and then its pictures, best effort. "Delete poll" with a confirm step on your own poll page (`components/delete-poll-button.tsx`) goes to My polls with `?deleted=1`). Awaiting the user's hand test on the live site.
 - Scheduled cleanup of unused images (picked but never posted, from deleted polls, from deleted accounts)
 - Storage trusts the file type the client reports (it doesn't inspect file contents); acceptable for now since only full accounts upload and images are only shown as images
 - Possible AI features: auto-tagging images, flagging inappropriate uploads, suggesting matchups

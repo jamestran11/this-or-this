@@ -186,6 +186,47 @@ describe("changing and deleting polls", () => {
       expect(aliceDelete.rowCount).toBe(1);
     }));
 
+  it("the creator can delete a poll under review, but not one moderators removed", () =>
+    withRollback(async (db) => {
+      const alice = await db.createUser();
+      const hidden = await db.createPoll(alice, [{ label: "A" }, { label: "B" }]);
+      const removed = await db.createPoll(alice, [{ label: "C" }, { label: "D" }]);
+      await db.asAdmin();
+      await db.query("update public.polls set status = 'hidden' where id = $1", [hidden]);
+      await db.query("update public.polls set status = 'removed' where id = $1", [removed]);
+
+      await db.as(alice);
+      expect((await db.query("delete from public.polls where id = $1", [hidden])).rowCount).toBe(1);
+      expect((await db.query("delete from public.polls where id = $1", [removed])).rowCount).toBe(0);
+      expect(await db.pollStatus(removed)).toBe("removed");
+    }));
+
+  it("the app can tell whether the delete happened (delete ... returning id)", () =>
+    withRollback(async (db) => {
+      const alice = await db.createUser();
+      const bob = await db.createUser();
+      const pollId = await db.createPoll(alice, [{ label: "A" }, { label: "B" }]);
+      await db.as(bob);
+      expect((await db.query("delete from public.polls where id = $1 returning id", [pollId])).rows).toEqual([]);
+      await db.as(alice);
+      expect((await db.query("delete from public.polls where id = $1 returning id", [pollId])).rows).toEqual([{ id: pollId }]);
+    }));
+
+  it("deleting a reported poll removes its reports too", () =>
+    withRollback(async (db) => {
+      const alice = await db.createUser();
+      const reporter = await db.createUser({ anonymous: true });
+      const pollId = await db.createPoll(alice, [{ label: "A" }, { label: "B" }]);
+      await db.as(reporter);
+      await db.query("select public.report_poll($1, $2::public.report_reason, $3)", [pollId, "spam", null]);
+
+      await db.as(alice);
+      expect((await db.query("delete from public.polls where id = $1", [pollId])).rowCount).toBe(1);
+      await db.asAdmin();
+      const left = await db.query("select count(*)::int as n from public.reports where poll_id = $1", [pollId]);
+      expect(left.rows[0]).toEqual({ n: 0 });
+    }));
+
   it("deleting a poll that has votes removes its options and votes too", () =>
     withRollback(async (db) => {
       const alice = await db.createUser();

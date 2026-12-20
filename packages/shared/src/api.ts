@@ -147,6 +147,32 @@ function createPollErrorMessage(error: { code?: string; message: string }): stri
   return "Couldn't create the poll. Please try again.";
 }
 
+/**
+ * Deletes the user's own poll, with its votes and reports, then its pictures (best effort: a
+ * picture another of their polls still uses is kept). The database refuses other people's polls
+ * and polls moderators removed.
+ */
+export async function deletePoll(client: Client, pollId: string): Promise<Result<null>> {
+  // Read the picture paths first: once the poll is gone, its options are too.
+  const options = await client.from("poll_options").select("image_path").eq("poll_id", pollId);
+  if (options.error) return fail("Couldn't delete the poll. Check your connection and try again.");
+  const paths = (options.data ?? []).flatMap((o) => (o.image_path ? [o.image_path] : []));
+
+  // `select` makes the database return what it deleted: nothing means it refused (or no such poll).
+  const { data, error } = await client.from("polls").delete().eq("id", pollId).select("id");
+  if (error) return fail("Couldn't delete the poll. Check your connection and try again.");
+  if (!data || data.length === 0) {
+    return fail("This poll can't be deleted. Only its creator can delete it, and not after moderators removed it.");
+  }
+
+  try {
+    await deleteUnusedPollImages(client, paths);
+  } catch {
+    // Leftover pictures are harmless (private, and no poll shows them); a later cleanup removes them.
+  }
+  return ok(null);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Voting
 // ---------------------------------------------------------------------------------------------

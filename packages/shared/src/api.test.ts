@@ -4,6 +4,7 @@ import {
   castVote,
   countMyVotesSince,
   createPoll,
+  deletePoll,
   getMyPolls,
   getMyVote,
   getNextPollId,
@@ -329,6 +330,58 @@ describe("reportPoll", () => {
       rpc: dbError("23503", 'insert or update on table "reports" violates foreign key constraint "reports_reporter_id_fkey"'),
     });
     expect(await reportPoll(client, { pollId: POLL, reason: "spam" })).toMatchObject({ ok: false, code: "account_missing" });
+  });
+});
+
+describe("deletePoll", () => {
+  const POLL = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
+
+  /** Fakes the three calls deletePoll makes: read options, delete the poll, remove pictures. */
+  function deleteClient({
+    options = { data: [{ image_path: IMG }, { image_path: null }], error: null } as unknown,
+    deleted = { data: [{ id: POLL }], error: null } as unknown,
+    removeFails = false,
+  } = {}) {
+    const remove = vi.fn(async () => {
+      if (removeFails) throw new Error("network down");
+      return { data: [], error: null };
+    });
+    const deleteEq = vi.fn(() => ({ select: async () => deleted }));
+    const client = {
+      from: (table: string) =>
+        table === "poll_options"
+          ? { select: () => ({ eq: async () => options }) }
+          : { delete: () => ({ eq: deleteEq }) },
+      storage: { from: () => ({ remove }) },
+    } as unknown as Client;
+    return { client, remove, deleteEq };
+  }
+
+  it("deletes the poll, then its pictures", async () => {
+    const { client, remove, deleteEq } = deleteClient();
+    expect(await deletePoll(client, POLL)).toEqual({ ok: true, value: null });
+    expect(deleteEq).toHaveBeenCalledWith("id", POLL);
+    expect(remove).toHaveBeenCalledWith([IMG]);
+  });
+
+  it("explains a refusal (nothing deleted) and keeps the pictures", async () => {
+    const { client, remove } = deleteClient({ deleted: { data: [], error: null } });
+    const result = await deletePoll(client, POLL);
+    expect(result).toMatchObject({ ok: false, error: expect.stringMatching(/can't be deleted/) });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("fails cleanly when the database can't be reached", async () => {
+    const readFails = deleteClient({ options: { data: null, error: { message: "x" } } });
+    expect(await deletePoll(readFails.client, POLL)).toMatchObject({ ok: false });
+    expect(readFails.deleteEq).not.toHaveBeenCalled();
+    const deleteFails = deleteClient({ deleted: { data: null, error: { message: "x" } } });
+    expect(await deletePoll(deleteFails.client, POLL)).toMatchObject({ ok: false });
+  });
+
+  it("still succeeds if removing the pictures fails", async () => {
+    const { client } = deleteClient({ removeFails: true });
+    expect(await deletePoll(client, POLL)).toEqual({ ok: true, value: null });
   });
 });
 

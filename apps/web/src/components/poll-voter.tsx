@@ -15,6 +15,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { blockAction, reportAction, unblockAction } from "@/app/actions/moderation";
 import { voteAction } from "@/app/actions/voting";
+import { DeletePollButton } from "@/components/delete-poll-button";
 import { OptionCard, PollCardGrid, UNTITLED } from "@/components/poll-cards";
 import { ReportPanel } from "@/components/report-panel";
 import { ShareButton } from "@/components/share-button";
@@ -507,6 +508,8 @@ export function PollVoter({
                 </Link>
               )}
             </div>
+            {/* Removed polls stay: they're the record behind a moderation decision. */}
+            {isOwnPoll && mode === "single" && poll.status !== "removed" && <DeletePollButton pollId={poll.id} />}
           </div>
         </>
       )}
